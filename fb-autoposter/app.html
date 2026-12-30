@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>FB AutoPoster</title>
+  <link rel="icon" type="image/svg+xml" href="icons/logo.svg">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: #f0f2f5;
+      color: #1c1e21;
+      font-size: 14px;
+    }
+    header {
+      background: #ffffff;
+      border-bottom: 1px solid #dddfe2;
+      padding: 12px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 16px;
+      font-weight: 700;
+      color: #1c1e21;
+    }
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      display: block;
+    }
+    .header-actions { display: flex; gap: 10px; align-items: center; }
+    .badge {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 4px;
+      background: #e4e6eb;
+      color: #4b4f56;
+    }
+    .badge.ok { background: #e6f4ea; color: #137333; }
+    .badge.err { background: #fce8e6; color: #c5221f; }
+    button {
+      padding: 8px 14px;
+      border: 1px solid #ccd0d5;
+      border-radius: 5px;
+      background: #ffffff;
+      color: #1c1e21;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #f5f6f7; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.primary { background: #1877f2; color: #fff; border-color: #1877f2; }
+    button.primary:hover { background: #166fe5; }
+    button.danger { background: #d93025; color: #fff; border-color: #d93025; }
+    button.danger:hover { background: #c5221f; }
+    .container {
+      max-width: 1120px;
+      margin: 20px auto;
+      padding: 0 20px;
+      display: grid;
+      grid-template-columns: 400px 1fr;
+      gap: 20px;
+    }
+    .container > div {
+      min-width: 0;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #dddfe2;
+      border-radius: 6px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #ebedf0;
+    }
+    label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px; color: #4b4f56; }
+    textarea, input[type="number"], input[type="text"] {
+      width: 100%;
+      max-width: 100%;
+      padding: 8px 10px;
+      border: 1px solid #ccd0d5;
+      border-radius: 5px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    textarea {
+      resize: vertical;
+      min-height: 110px;
+      max-height: 260px;
+      overflow-y: auto;
+      display: block;
+    }
+    textarea:focus, input:focus { outline: none; border-color: #1877f2; }
+    .char-info {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #65676b;
+      margin: 4px 0 12px;
+    }
+    .char-info.limit { color: #c5221f; font-weight: 600; }
+    .img-box {
+      border: 1px dashed #ccd0d5;
+      border-radius: 5px;
+      padding: 10px;
+      margin-bottom: 12px;
+      background: #fafafa;
+    }
+    .img-preview {
+      display: none;
+      margin-top: 8px;
+      align-items: center;
+      gap: 10px;
+    }
+    .img-preview img {
+      width: 56px;
+      height: 56px;
+      object-fit: cover;
+      border-radius: 4px;
+      border: 1px solid #dddfe2;
+    }
+    .img-preview-info { flex: 1; font-size: 12px; color: #4b4f56; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row { display: flex; gap: 10px; margin-bottom: 12px; }
+    .row > div { flex: 1; }
+    .alert-box {
+      background: #fff8e1;
+      border: 1px solid #ffe082;
+      color: #5d4037;
+      font-size: 12px;
+      line-height: 1.45;
+      padding: 10px 12px;
+      border-radius: 5px;
+      margin-bottom: 12px;
+    }
+    .alert-box strong { color: #e65100; }
+    .timer-box {
+      background: #eef3ff;
+      border: 1px solid #c6dafc;
+      color: #174ea6;
+      font-size: 12px;
+      line-height: 1.5;
+      padding: 10px 12px;
+      border-radius: 5px;
+      margin-bottom: 12px;
+    }
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .groups-list {
+      border: 1px solid #dddfe2;
+      border-radius: 5px;
+      max-height: 440px;
+      overflow-y: auto;
+    }
+    .group-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-bottom: 1px solid #ebedf0;
+    }
+    .group-item:last-child { border-bottom: none; }
+    .group-item:hover { background: #f7f8fa; }
+    .group-info { flex: 1; min-width: 0; }
+    .group-name { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .group-url { font-size: 11px; color: #65676b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .empty { padding: 28px; text-align: center; color: #65676b; font-size: 13px; }
+    .log-box {
+      background: #1c1e21;
+      color: #e4e6eb;
+      font-family: Consolas, Monaco, monospace;
+      font-size: 12px;
+      padding: 10px;
+      border-radius: 5px;
+      height: 150px;
+      overflow-y: auto;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="icons/logo.svg" alt="FB AutoPoster">
+      <span>FB AutoPoster</span>
+    </div>
+    <div class="header-actions">
+      <span id="fbStatus" class="badge">Facebook: não verificado</span>
+      <button id="btnConectarFB">Conectar ao Facebook</button>
+      <button id="btnGoogle">Entrar com Google</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <div>
+      <div class="card">
+        <h2>Publicação</h2>
+        <label for="mensagem">Texto do post</label>
+        <textarea id="mensagem" rows="5" maxlength="63206" placeholder="Digite o texto que será publicado nos grupos selecionados..."></textarea>
+        <div class="char-info" id="charInfo">
+          <span>Limite do Facebook: 63.206 caracteres</span>
+          <span id="charCount">0 / 63.206</span>
+        </div>
+
+        <label for="imagemInput">Imagem (opcional)</label>
+        <div class="img-box">
+          <input type="file" id="imagemInput" accept="image/png, image/jpeg, image/webp">
+          <div class="img-preview" id="imgPreview">
+            <img id="imgThumb" src="" alt="Preview">
+            <div class="img-preview-info" id="imgName"></div>
+            <button type="button" id="btnRemoverImg">Remover</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="delayMin">Espera mín. (seg)</label>
+            <input type="number" id="delayMin" value="60" min="30">
+          </div>
+          <div>
+            <label for="delayMax">Espera máx. (seg)</label>
+            <input type="number" id="delayMax" value="120" min="45">
+          </div>
+        </div>
+
+        <div class="alert-box">
+          <strong>Atenção (Anti-bloqueio):</strong> Use intervalos de pelo menos <strong>60 a 120 segundos</strong> entre cada post. Postar muito rápido ou repetir exatamente o mesmo texto em muitos grupos seguidos pode causar <strong>flood, restrição temporária ou perda da conta</strong> do Facebook.
+        </div>
+
+        <div class="timer-box" id="timerBox">
+          <strong>Status:</strong> <span id="timerStatus">Parada</span><br>
+          <strong>Próximo post em:</strong> <span id="timerCountdown">--:--</span> · <span id="timerProgresso">0 / 0</span>
+        </div>
+
+        <div class="row" style="margin-bottom:0;">
+          <button id="btnIniciar" class="primary">Iniciar fila</button>
+          <button id="btnParar" class="danger">Parar</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Atividade</h2>
+        <div id="log" class="log-box"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>Grupos do Facebook</h2>
+        <div class="toolbar">
+          <input type="text" id="filtroGrupos" placeholder="Filtrar grupos..." style="max-width: 220px;">
+          <div style="display:flex; gap:6px;">
+            <button id="btnPuxarGrupos" class="primary">Puxar meus grupos</button>
+            <button id="btnMarcarTodos">Marcar todos</button>
+            <button id="btnLimparSel">Limpar</button>
+          </div>
+        </div>
+
+        <div id="listaGrupos" class="groups-list">
+          <div class="empty">Nenhum grupo carregado. Clique em "Puxar meus grupos".</div>
+        </div>
+        <div style="margin-top:8px; font-size:12px; color:#65676b;" id="contadorGrupos">0 selecionado(s)</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
