@@ -2,7 +2,7 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão experimental 2.4.2. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
+> **Status:** versão experimental 2.4.3. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
 
 ## Funcionalidades presentes nesta versão
 
@@ -80,6 +80,12 @@ Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions
 - Permitir consulta e limpeza do histórico local.
 
 ## Histórico de versões
+
+### 2.4.3 — Clique automático em Postar
+
+Após preencher o editor, a extensão aguarda até 25 segundos pelo conteúdo esperado e pelo botão habilitado. Quando as verificações passam por um segundo, revalida a fila e clica uma vez automaticamente. A comparação tolera diferenças de espaços e quebras de linha geradas pelo editor. Se o texto, a prévia ou o botão não forem reconhecidos, consulte o motivo no registro.
+
+O teste opcional `python tests/editor.py` requer Playwright para Python e Chromium em `/usr/bin/chromium`. Ele simula o editor com texto, link e anexo e intercepta todas as requisições da página.
 
 ### 2.4.2 — Abertura do editor
 

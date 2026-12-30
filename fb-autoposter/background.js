@@ -108,7 +108,7 @@ async function publicar(idTurno, destino) {
       const btns = Array.from(escopo.querySelectorAll('div[role="button"], button'));
       const alvo = btns.find(el => {
         const rect = el.getBoundingClientRect();
-        if (rect.width < 40 || rect.height < 24) return false;
+        if (!rect.width || !rect.height || !visivel(el)) return false;
         const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
         const txt = (el.innerText || '').trim().toLowerCase();
         const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled === true;
@@ -152,7 +152,7 @@ async function publicar(idTurno, destino) {
     !janelasAnteriores.has(el) && el.querySelector('[contenteditable="true"]')), 15000);
   if (!dialog) return { motivo: 'Clique em “Escreva algo…” sem abertura do editor.' };
 
-  const previa = () => dialog.querySelector('img[src^="blob:"], [aria-label*="Remover foto"], [aria-label*="Remove photo"]');
+  const previa = () => dialog.querySelector('img[src^="blob:"], [aria-label*="Remover foto"], [aria-label*="Remove photo"], [aria-label*="Remover imagem"], [aria-label*="Remove image"]');
   if (previa()) return { motivo: 'Imagem preexistente' };
   if (cfg.imagemSalva?.dataUrl) {
     const input = await esperar(() => dialog.querySelector('input[type="file"]'), 6000);
@@ -165,21 +165,44 @@ async function publicar(idTurno, destino) {
     if (!await esperar(previa, 12000)) return { motivo: 'Sem prévia da imagem' };
   }
 
-  const editor = await esperar(() => dialog.querySelector('[contenteditable="true"]'), 8000);
-  if (!editor || editor.innerText.trim()) return { motivo: 'Editor ausente ou ocupado' };
+  const editorAtual = () => dialog.querySelector('[contenteditable="true"]');
+  const normalizar = texto => texto.normalize('NFC').replace(/\u200b/g, '').replace(/\s+/g, ' ').trim();
+  const editor = await esperar(editorAtual, 8000);
+  if (!editor || normalizar(editor.innerText)) return { motivo: 'Editor ausente ou ocupado' };
   if (cfg.mensagem) {
     editor.focus();
     document.execCommand('insertText', false, cfg.mensagem);
-    await sleep(500);
   }
-  const btn = await esperar(acharBotaoPostar);
+
+  // O editor pode recriar os elementos ao formatar links ou concluir o upload.
+  const validar = () => {
+    if (!destinoCorreto()) return 'Grupo alterado antes da postagem';
+    if (!dialog.isConnected || !visivel(dialog)) return 'Janela de publicação fechada';
+    const campo = editorAtual();
+    if (!campo || !campo.isConnected) return 'Editor indisponível após preencher';
+    if (normalizar(campo.innerText) !== normalizar(cfg.mensagem)) return 'Texto do editor difere da mensagem';
+    if (Boolean(cfg.imagemSalva) !== Boolean(previa())) return 'Anexo divergente após processamento';
+    if (!acharBotaoPostar()) return 'Botão Postar indisponível ou desativado';
+    return '';
+  };
+  let motivo;
+  let prontoDesde = 0;
+  const pronto = await esperar(() => {
+    motivo = validar();
+    if (motivo) {
+      prontoDesde = 0;
+      return false;
+    }
+    prontoDesde ||= Date.now();
+    return Date.now() - prontoDesde >= 1000;
+  }, 25000);
   const atual = await chrome.storage.local.get(['filaAtiva','execucao']);
   if (!atual.filaAtiva || atual.execucao !== idTurno) return { motivo: 'Cancelada' };
-  if (!btn || !btn.isConnected || btn !== acharBotaoPostar() || !destinoCorreto() ||
-      !editor.isConnected || editor.innerText.trim() !== cfg.mensagem ||
-      Boolean(cfg.imagemSalva) !== Boolean(previa())) {
-    return { motivo: 'Destino, conteúdo ou botão não confirmado' };
-  }
+  if (!pronto) return { motivo: motivo || 'Editor ainda em processamento' };
+  motivo = validar();
+  if (motivo) return { motivo };
+  const btn = acharBotaoPostar();
+  if (!btn?.isConnected) return { motivo: 'Botão Postar removido antes do clique' };
 
   const avisos = () => Array.from(document.querySelectorAll('[role="alert"], [role="status"]'),
     el => el.innerText.trim().toLowerCase());
