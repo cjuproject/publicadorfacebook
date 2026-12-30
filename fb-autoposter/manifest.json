@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FB AutoPoster by: CJU",
-  "version": "2.4",
+  "version": "2.4.1",
   "description": "Painel de publicação automática em grupos do Facebook.",
   "permissions": ["tabs", "activeTab", "scripting", "storage", "identity", "alarms"],
   "host_permissions": ["*://*.facebook.com/*"],

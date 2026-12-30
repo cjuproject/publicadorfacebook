@@ -103,7 +103,7 @@ function escolherProximoIndiceValido(fila, indiceSugerido, ultimoGrupoPostado, g
 async function executarTurnoFila() {
   const data = await chrome.storage.local.get([
     'filaAtiva', 'filaGrupos', 'indiceAtual', 'delayMin', 'delayMax',
-    'executandoTurno', 'ultimoGrupoPostado', 'gruposPostados'
+    'executandoTurno', 'ultimoGrupoPostado', 'gruposPostados', 'gruposTentados'
   ]);
 
   if (!data.filaAtiva || !Array.isArray(data.filaGrupos) || data.executandoTurno) {
@@ -125,7 +125,7 @@ async function executarTurnoFila() {
   let idx = data.indiceAtual || 0;
   const ultimoNorm = normalizarUrlGrupo(data.ultimoGrupoPostado);
   if (idx < fila.length && normalizarUrlGrupo(fila[idx]) === ultimoNorm) {
-    const alternativo = escolherProximoIndiceValido(fila, idx + 1, ultimoNorm, data.gruposPostados);
+    const alternativo = escolherProximoIndiceValido(fila, idx + 1, ultimoNorm, data.gruposTentados || data.gruposPostados);
     if (alternativo === -1) {
       await chrome.storage.local.set({
         filaAtiva: false,
@@ -166,7 +166,7 @@ async function executarTurnoFila() {
   const tabId = await obterOuCriarAbaTrabalho(grupoUrl);
   await esperarCarregamento(tabId);
 
-  let resultado = { ok: false, motivo: 'sem resposta' };
+  let resultado = { ok: false, estado: 'Sem resposta — confira antes de reenviar' };
   try {
     const [inj] = await chrome.scripting.executeScript({
       target: { tabId },
@@ -206,11 +206,7 @@ async function executarTurnoFila() {
           return new File([u8arr], filename, { type: mimeType });
         };
         const acharBotaoPostar = () => {
-          const escopos = [
-            document.querySelector('div[role="dialog"]'),
-            document.querySelector('form[method="POST"]'),
-            document
-          ].filter(Boolean);
+          const escopos = [dialog];
           const rotulos = ['postar', 'publicar', 'post', 'publish'];
           for (const escopo of escopos) {
             const btns = Array.from(escopo.querySelectorAll('div[role="button"], button'));
@@ -279,35 +275,44 @@ async function executarTurnoFila() {
           }
         }
 
-        for (let t = 1; t <= 6; t++) {
-          const btn = await esperar(acharBotaoPostar, 5000);
-          if (!btn) {
-            await sleep(1500);
-            continue;
-          }
+        const enviarUmaVez = async () => {
+          const btn = await esperar(acharBotaoPostar, 15000);
+          if (!btn || !dialog.isConnected) return { ok: false, motivo: 'botão indisponível' };
+          const avisos = () => Array.from(document.querySelectorAll(
+            '[role="alert"], [role="status"], [aria-live="polite"], [aria-live="assertive"]'
+          )).filter(el => el.getClientRects().length && !el.closest('[contenteditable="true"], [role="article"]'))
+            .map(el => el.innerText.trim().toLowerCase().replace(/\s+/g, ' '));
+          const anteriores = new Set(avisos());
           cliqueReal(btn);
-          const t0 = Date.now();
-          while (Date.now() - t0 < 8000) {
-            if (!document.querySelector('div[role="dialog"]')) {
-              return { ok: true, tentativa: t };
-            }
-            await sleep(500);
+          for (let i = 0; i < 48; i++) {
+            await sleep(250);
+            const novos = avisos().filter(txt => !anteriores.has(txt));
+            if (novos.some(txt => /não foi possível publicar|couldn't post|failed to post/.test(txt)))
+              return { ok: false, motivo: 'Facebook informou erro de publicação' };
+            if (novos.some(txt => /pendente de aprovação|aguardando aprovação|enviad[ao] para aprovação|pending approval|submitted for approval/.test(txt)))
+              return { ok: false, estado: 'Aguardando aprovação' };
+            if (!dialog.isConnected && novos.some(txt =>
+              /^(?:(?:sua )?publicação (?:foi publicada|publicada|realizada com sucesso)|(?:your )?post (?:was )?published|your post has been published)[.!]?(?: (?:ver publicação|view post))?$/.test(txt)))
+              return { ok: true };
           }
-        }
-
-        return { ok: false, motivo: 'modal não fechou (aprovação/revisão/bloqueio)' };
+          return { ok: false, estado: 'Sem confirmação — confira antes de reenviar' };
+        };
+        return await enviarUmaVez();
       }
     });
     resultado = inj?.result || resultado;
   } catch (err) {
-    resultado = { ok: false, motivo: err.message };
+    resultado = { ok: false, estado: `Sem confirmação (${err.message})` };
   }
 
-  const postadosAtualizados = Array.from(new Set([...(data.gruposPostados || []), grupoNorm]));
+  const confirmados = data.gruposPostados || [];
+  const tentados = [...new Set([...(data.gruposTentados || confirmados), grupoNorm])];
+  const postadosAtualizados = resultado.ok ? [...new Set([...confirmados, grupoNorm])] : confirmados;
 
   await appendLog(
     resultado.ok
       ? `Publicado no grupo ${idx + 1}/${fila.length}.`
+      : resultado.estado ? `Grupo ${idx + 1}/${fila.length} — ${resultado.estado}.`
       : `Falha no grupo ${idx + 1}/${fila.length}: ${resultado.motivo}.`
   );
 
@@ -318,12 +323,13 @@ async function executarTurnoFila() {
       proximoPostEm: 0,
       statusFila: 'Parada',
       ultimoGrupoPostado: grupoNorm,
+      gruposTentados: tentados,
       gruposPostados: postadosAtualizados
     });
     return;
   }
 
-  const proximoIdx = escolherProximoIndiceValido(fila, idx + 1, grupoNorm, postadosAtualizados);
+  const proximoIdx = escolherProximoIndiceValido(fila, idx + 1, grupoNorm, tentados);
   if (proximoIdx === -1) {
     await chrome.storage.local.set({
       filaAtiva: false,
@@ -332,9 +338,10 @@ async function executarTurnoFila() {
       proximoPostEm: 0,
       statusFila: 'Concluída',
       ultimoGrupoPostado: grupoNorm,
+      gruposTentados: tentados,
       gruposPostados: postadosAtualizados
     });
-    await appendLog('Todas as publicações da fila foram concluídas sem repetir grupo em sequência.');
+    await appendLog(`Fila encerrada. Publicações confirmadas: ${postadosAtualizados.length}/${fila.length}. Confira o registro de cada grupo.`);
     return;
   }
 
@@ -349,6 +356,7 @@ async function executarTurnoFila() {
     proximoPostEm,
     statusFila: `Aguardando ${esperaSeg}s`,
     ultimoGrupoPostado: grupoNorm,
+    gruposTentados: tentados,
     gruposPostados: postadosAtualizados
   });
 
@@ -398,6 +406,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         indiceAtual: 0,
         proximoPostEm: 0,
         ultimoGrupoPostado: '',
+        gruposTentados: [],
         gruposPostados: [],
         logsFila: [],
         statusFila: 'Iniciando...'
