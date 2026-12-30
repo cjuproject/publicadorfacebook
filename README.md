@@ -2,7 +2,7 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão inicial importada do projeto enviado. O código ainda precisa de revisão e testes em navegador antes de ser considerado estável.
+> **2.4.1 em teste** · Branch `fix/2.4.1-confirmacao`. Os sete testes simulados passaram. A validação no Facebook real continua pendente.
 
 ## Funcionalidades presentes nesta versão
 
@@ -55,7 +55,7 @@ O projeto usa APIs de extensão do Chromium e Manifest V3. A compatibilidade com
 ## Avisos importantes
 
 - Esta é uma ferramenta experimental e não há garantia de que os seletores e fluxos de interface continuem funcionando quando o Facebook alterar suas páginas.
-- O fechamento de uma janela/modal não comprova, por si só, que uma publicação foi efetivamente publicada. Essa verificação será aprimorada nas próximas versões.
+- Se aparecer **Sem confirmação**, confira o grupo antes de reenviar. O Facebook pode ter recebido a publicação mesmo que a extensão não reconheça o aviso.
 - Respeite os Termos e Padrões da Comunidade do Facebook, as regras de cada grupo e as leis aplicáveis. Evite spam, conteúdo repetitivo e automações que possam prejudicar pessoas ou contas.
 - A extensão não deve solicitar nem armazenar sua senha do Facebook. A sessão é a sessão já autenticada no navegador.
 
@@ -66,12 +66,38 @@ O repositório será atualizado incrementalmente. As correções serão feitas e
 Sugestões iniciais de trabalho:
 
 1. Revisar o fluxo de execução da fila e evitar responsabilidades duplicadas entre scripts.
-2. Melhorar a confirmação do resultado de cada publicação.
+2. Validar os avisos de sucesso, aprovação e erro no Facebook real, com texto e imagem.
 3. Tratar falhas, interrupções e retomada após reiniciar o navegador.
 4. Validar permissões e compatibilidade entre navegadores.
 5. Revisar segurança, acessibilidade e interface.
 
+## Testes da versão 2.4.1
+
+Na raiz do repositório, com Node.js instalado, execute `node tests/confirmacao.cjs`. O teste simula a janela e os avisos do Facebook sem enviar publicações.
+
+| Cenário | Resultado esperado |
+| --- | --- |
+| Janela fechada sem aviso | Sem confirmação |
+| Janela fechada com novo aviso de sucesso reconhecido | Publicado |
+| Aviso de sucesso anterior ao clique | Sem confirmação |
+| Aviso de sucesso com a janela ainda aberta | Sem confirmação |
+| Aviso de aprovação pendente | Aguardando aprovação |
+| Erro explícito reconhecido | Falha |
+| Mensagem de sucesso com ressalva de aprovação | Aguardando aprovação |
+
+Em 30/12/2026, os sete cenários passaram com um clique por cenário no Node.js 26.15.0. Os quatro scripts da extensão passaram na verificação de sintaxe com `node --check`. A instalação e a execução da fila completa em navegador ainda precisam de validação.
+
+## Manutenção da documentação
+
+Em cada branch de trabalho, atualize este README junto com as alterações. Registre a versão, as correções, os testes executados e as pendências antes de integrar a branch à principal.
+
 ## Histórico de versões
+
+### 2.4.1 — Confirmação de publicação em teste
+
+- A extensão só registra sucesso quando a janela de composição fecha e aparece um novo aviso de sucesso reconhecido.
+- O envio automático faz no máximo um clique em publicar por tentativa.
+- A fila distingue grupos com tentativa de envio dos grupos com publicação confirmada. O registro indica também erros, aprovação pendente e envios sem confirmação.
 
 ### 2.4 — Base inicial
 - Importação da versão enviada para o repositório.
