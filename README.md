@@ -2,7 +2,7 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão experimental 2.4.1. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
+> **Status:** versão experimental 2.4.2. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
 
 ## Funcionalidades presentes nesta versão
 
@@ -80,6 +80,12 @@ Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions
 - Permitir consulta e limpeza do histórico local.
 
 ## Histórico de versões
+
+### 2.4.2 — Abertura do editor
+
+- Ignora janelas ocultas e procura o editor visível aberto pelo clique em “Escreva algo…”.
+- Verifica o estado da aba se o evento de carregamento já passou. Se a página ainda carregar recursos após 20 segundos, procura o editor apenas no destino validado.
+- Se o grupo abrir sem o editor, confira o registro do painel. Antes de reiniciar, verifique se houve algum envio e desmarque os grupos já publicados.
 
 ### 2.4.1 — Confiabilidade da fila
 

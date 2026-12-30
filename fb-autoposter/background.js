@@ -56,19 +56,20 @@ async function obterOuCriarAbaTrabalho(url) {
 
 function esperarCarregamento(tabId, timeoutMs = 20000) {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
+    const terminar = ok => {
+      clearTimeout(timer);
       chrome.tabs.onUpdated.removeListener(onUpdated);
-      resolve(false);
-    }, timeoutMs);
-
+      resolve(ok);
+    };
     function onUpdated(id, info) {
-      if (id === tabId && info.status === 'complete') {
-        clearTimeout(timer);
-        chrome.tabs.onUpdated.removeListener(onUpdated);
-        setTimeout(() => resolve(true), 2500);
-      }
+      if (id === tabId && info.status === 'complete') terminar(true);
     }
+    const timer = setTimeout(() => terminar(false), timeoutMs);
     chrome.tabs.onUpdated.addListener(onUpdated);
+    // A navegação pode ter terminado antes do registro do listener.
+    chrome.tabs.get(tabId).then(tab => {
+      if (tab.status === 'complete' && !tab.pendingUrl) terminar(true);
+    }, () => terminar(false));
   });
 }
 
@@ -124,19 +125,32 @@ async function publicar(idTurno, destino) {
   if (!destinoCorreto() || !cfg.filaAtiva || cfg.execucao !== idTurno) {
     return { motivo: 'Destino ou execução mudou' };
   }
-  if (document.querySelector('div[role="dialog"]')) return { motivo: 'Janela já aberta' };
+  const visivel = el => el.getClientRects().length > 0 &&
+    !el.closest('[hidden], [aria-hidden="true"]') && getComputedStyle(el).visibility !== 'hidden';
+  const janelas = () => Array.from(document.querySelectorAll('[role="dialog"]')).filter(visivel);
+  const janelasAnteriores = new Set(janelas());
+  if ([...janelasAnteriores].some(el => el.matches('[aria-modal="true"]') ||
+      el.querySelector('[contenteditable="true"]'))) {
+    return { motivo: 'Feche o editor ou a janela modal aberta no grupo.' };
+  }
   const abrir = await esperar(() => {
-    const els = Array.from(document.querySelectorAll('span, div[role="button"]'));
-    return els.find(el => {
-      const t = (el.innerText || '').toLowerCase();
-      return t.includes('escreva algo') || t.includes('write something') || t.includes('crie uma publicação');
-    });
-  }, 15000);
-  if (!abrir) return { ok: false, motivo: 'composer não encontrado' };
-
+    const candidatos = document.querySelectorAll('[role="button"], button, span');
+    for (const el of candidatos) {
+      const rotulo = (el.getAttribute('aria-label') || el.innerText || '').trim();
+      if (!/^(escreva algo|write something|crie uma publicação|create a post)[.…! ]*$/i.test(rotulo)) continue;
+      const botao = el.closest('[role="button"], button') || el;
+      if (!botao.closest('[role="dialog"]') && visivel(botao)) return botao;
+    }
+  }, 20000);
+  if (!abrir) return { motivo: 'Campo “Escreva algo…” não encontrado no grupo.' };
+  const fila = await chrome.storage.local.get(['filaAtiva','execucao']);
+  if (!destinoCorreto() || !fila.filaAtiva || fila.execucao !== idTurno) {
+    return { motivo: 'Destino alterado ou fila interrompida antes de abrir o editor.' };
+  }
   cliqueReal(abrir);
-  const dialog = await esperar(() => document.querySelector('div[role="dialog"]'), 10000);
-  if (!dialog) return { ok: false, motivo: 'modal não abriu' };
+  const dialog = await esperar(() => janelas().find(el =>
+    !janelasAnteriores.has(el) && el.querySelector('[contenteditable="true"]')), 15000);
+  if (!dialog) return { motivo: 'Clique em “Escreva algo…” sem abertura do editor.' };
 
   const previa = () => dialog.querySelector('img[src^="blob:"], [aria-label*="Remover foto"], [aria-label*="Remove photo"]');
   if (previa()) return { motivo: 'Imagem preexistente' };
@@ -151,7 +165,7 @@ async function publicar(idTurno, destino) {
     if (!await esperar(previa, 12000)) return { motivo: 'Sem prévia da imagem' };
   }
 
-  const editor = await esperar(() => dialog.querySelector('div[contenteditable="true"]'), 8000);
+  const editor = await esperar(() => dialog.querySelector('[contenteditable="true"]'), 8000);
   if (!editor || editor.innerText.trim()) return { motivo: 'Editor ausente ou ocupado' };
   if (cfg.mensagem) {
     editor.focus();
@@ -243,7 +257,13 @@ async function executar(execucao, destino) {
   let resultado = { estado: 'falha' };
   try {
     const tabId = await obterOuCriarAbaTrabalho(destino);
-    if (!await esperarCarregamento(tabId)) throw new Error('Tempo de carregamento esgotado');
+    if (!await esperarCarregamento(tabId)) {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab.pendingUrl || normalizarUrlGrupo(tab.url) !== destino) {
+        throw new Error('Tempo esgotado sem chegar ao grupo selecionado');
+      }
+      // O editor pode estar pronto mesmo com recursos da página ainda carregando.
+    }
     resultado = { estado: 'indeterminada' };
     const [inj] = await chrome.scripting.executeScript({
       target: { tabId }, func: publicar, args: [execucao, destino]

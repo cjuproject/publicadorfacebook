@@ -9,7 +9,7 @@ const b = 'https://www.facebook.com/groups/b/';
 async function ambiente(dados = {}) {
   const alarmes = [];
   const evento = { addListener() {} };
-  const ctx = vm.createContext({ URL, crypto, console, chrome: {
+  const ctx = vm.createContext({ URL, crypto, console, setTimeout, clearTimeout, chrome: {
     action: { onClicked: evento }, runtime: { onMessage: evento },
     alarms: { onAlarm: evento, clear() {}, create(_, config) { alarmes.push(config.when); } },
     storage: { local: {
@@ -57,6 +57,7 @@ test('timeout libera o turno e não injeta script', async () => {
   Object.assign(dados,{filaAtiva:true,execucao:'x',executandoTurno:true});
   ctx.obterOuCriarAbaTrabalho = async () => 1;
   ctx.esperarCarregamento = async () => false;
+  ctx.chrome.tabs = { get: async () => ({url:a}) };
   await ctx.executar('x',b);
   assert.equal(dados.executandoTurno,false);
   assert.equal(dados.resultados[0].estado,'falha');
@@ -69,4 +70,50 @@ test('execução antiga não altera uma nova fila e início simultâneo é recus
   ctx.obterOuCriarAbaTrabalho = async () => { throw Error('aba fechada'); };
   await ctx.executar('antiga',a);
   assert.deepEqual(dados,{filaAtiva:true,execucao:'nova'});
+});
+
+test('carregamento já concluído é detectado sem outro evento da aba', async () => {
+  const {ctx} = await ambiente();
+  const listeners = new Set();
+  ctx.chrome.tabs = {
+    get: async () => ({status:'complete'}),
+    onUpdated: {
+      addListener: fn => listeners.add(fn),
+      removeListener: fn => listeners.delete(fn)
+    }
+  };
+  assert.equal(await ctx.esperarCarregamento(42, 50), true);
+  assert.equal(listeners.size, 0);
+});
+
+test('janela oculta não bloqueia Escreva algo e o editor novo recebe o clique de publicação', async () => {
+  const {ctx,dados} = await ambiente();
+  Object.assign(dados,{filaAtiva:true,execucao:'x',mensagem:'teste'});
+  let abriu = false;
+  let cliques = 0;
+  const elemento = {
+    getClientRects: () => [1], closest: () => null, getAttribute: () => null,
+    dispatchEvent() {}, scrollIntoView() {}, isConnected:true
+  };
+  const abrir = {...elemento, innerText:'Escreva algo...', click() { abriu = true; }};
+  const editor = {...elemento, innerText:'', focus() {}};
+  const botao = {...elemento, innerText:'Publicar', click() { cliques++; },
+    getBoundingClientRect: () => ({width:100,height:40})};
+  const dialog = {...elemento, querySelectorAll: () => [botao],
+    querySelector: seletor => seletor.includes('contenteditable') ? editor : null};
+  const oculta = {getClientRects: () => []};
+  Object.assign(ctx, {
+    location:new URL(a), window:{}, PointerEvent:class {}, MouseEvent:class {},
+    getComputedStyle: () => ({visibility:'visible'}),
+    document:{
+      execCommand: (_,__,texto) => { editor.innerText = texto; },
+      querySelectorAll(seletor) {
+        if (seletor.includes('dialog')) return abriu ? [oculta,dialog] : [oculta];
+        if (seletor.includes('alert')) return cliques ? [{innerText:'Sua publicação foi publicada'}] : [];
+        return [abrir];
+      }
+    }
+  });
+  assert.equal((await ctx.publicar('x',a)).estado,'publicada');
+  assert.equal(cliques,1);
 });
