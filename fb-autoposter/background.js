@@ -76,7 +76,7 @@ function esperarCarregamento(tabId, timeoutMs = 20000) {
 }
 
 // Executada no contexto isolado da aba temporária.
-function lerPaginaGrupos(repetirFim) {
+function lerPaginaGrupos(repetirFim, manual) {
   if (location.origin !== 'https://www.facebook.com' || !/^\/groups\/joins\/?$/.test(location.pathname)
       || document.querySelector('input[type="password"]')) return null;
   const raiz = document.querySelector('main, [role="main"]') || document;
@@ -99,6 +99,7 @@ function lerPaginaGrupos(repetirFim) {
   for (const p of paineis) {
     const max = Math.max(0, p.scrollHeight - p.clientHeight);
     alturas.push(max);
+    if (manual) continue;
     const passo = Math.max(1, Math.floor(p.clientHeight * 0.75));
     if (p.scrollTop < max - 1) {
       fim = false;
@@ -109,30 +110,37 @@ function lerPaginaGrupos(repetirFim) {
     }
   }
   let total = 0;
-  for (const h of raiz.querySelectorAll('h1, h2, h3, [role="heading"]')) {
-    const m = h.innerText?.trim().match(/^(?:grupos dos quais voc[eê] participa|grupos que voc[eê] participa|seus grupos|groups you(?:'|’)ve joined|your groups)\s*\((\d+)\)$/i);
+  for (const h of raiz.querySelectorAll('h1, h2, h3, h4, [role="heading"]')) {
+    const m = h.innerText?.trim().replace(/\s+/g, ' ').match(/^(?:(?:todos os )?grupos (?:dos quais|que) voc[eê] participa|seus grupos|(?:all )?groups you(?:'|’)ve joined|your groups)\s*\((\d+)\)$/i);
     if (m) total = Number(m[1]);
   }
-  return { links, altura: alturas.join(','), fim, total,
+  return { links, altura: alturas.join(','), fim, total, oculta: document.hidden,
     carregando: Boolean(raiz.querySelector('[aria-busy="true"], [role="progressbar"]')) };
 }
 
-async function buscarGrupos(windowId) {
-  const { id } = await chrome.tabs.create({ windowId, url: JOINS, active: false });
+async function buscarGrupos(windowId, manual, buscaId) {
+  const abaLista = manual
+    ? (await chrome.tabs.query({ windowId, url: 'https://www.facebook.com/groups/joins*' }))
+        .find(t => /^\/groups\/joins\/?$/.test(new URL(t.url).pathname))
+    : await chrome.tabs.create({ windowId, url: JOINS, active: true });
+  if (!abaLista) throw new Error('Abra facebook.com/groups/joins/ e role até o fim antes de importar.');
+  const { id } = abaLista;
+  const grupos = new Map();
+  let esperado = 0;
+  let sucesso = false;
   try {
     if (!await esperarCarregamento(id, 25000)) throw new Error('A lista demorou para abrir ou a aba foi fechada.');
-    const grupos = new Map();
     let anterior = '';
     let estavel = 0;
-    let esperado = 0;
+    let ultimoProgresso = '';
     const prazo = Date.now() + 240000;
     for (let i = 0; Date.now() < prazo; i++) {
       const repetirFim = [6, 14, 24, 36].includes(estavel);
       const [res] = await chrome.scripting.executeScript({
-        target: { tabId: id }, func: lerPaginaGrupos, args: [repetirFim]
+        target: { tabId: id }, func: lerPaginaGrupos, args: [repetirFim, manual]
       });
       if (!res?.result) throw new Error('Verifique o login no Facebook e tente novamente.');
-      const { links, altura, carregando, fim, total } = res.result;
+      const { links, altura, carregando, fim, total, oculta } = res.result;
       esperado = Math.max(esperado, total);
       for (const link of links) {
         const url = normalizarUrlGrupo(link.url);
@@ -141,21 +149,32 @@ async function buscarGrupos(windowId) {
       const estado = altura + '/' + grupos.size;
       if (carregando || estado !== anterior) estavel = 0;
       else if (fim) estavel++;
-      if (fim && grupos.size && estavel >= 22 && grupos.size >= esperado) {
-        return { ok: true, grupos: [...grupos.values()] };
+      const progresso = `${grupos.size} de ${esperado || 'total desconhecido'} · ${oculta ? 'aba oculta' : 'aba visível'} · ${carregando ? 'carregando' : fim ? 'fim visível' : 'rolando'}`;
+      if (buscaId && progresso !== ultimoProgresso) {
+        ultimoProgresso = progresso;
+        await chrome.runtime.sendMessage({ acao: 'PROGRESSO_GRUPOS', buscaId, progresso }).catch(() => {});
       }
-      if (estavel >= 48 && grupos.size < esperado) {
-        throw new Error(`Busca incompleta. Carregados ${grupos.size} de ${esperado} grupos.`);
+      if (oculta && !manual) estavel = 0;
+      if (grupos.size && (esperado ? grupos.size === esperado : fim && estavel >= 22)) {
+        sucesso = true;
+        return { ok: true, confirmado: Boolean(esperado), grupos: [...grupos.values()], motivo: esperado
+          ? `Total do Facebook atingido (${esperado}).`
+          : 'Fim estável sem total confirmado. Confira a lista.' };
+      }
+      if (estavel >= 48 && grupos.size !== esperado) {
+        throw new Error('Paginação parou antes de confirmar o total.');
       }
       if (!grupos.size && i >= 39) throw new Error('Nenhum grupo identificado. Confira a sessão do Facebook.');
       anterior = estado;
       await new Promise(resolve => setTimeout(resolve, 500));
     }
-    throw new Error('A lista não terminou de carregar. Tente novamente.');
+    throw new Error('Tempo de coleta esgotado.');
+  } catch (erro) {
+    throw new Error(`${erro.message} Carregados ${grupos.size} de ${esperado || 'total desconhecido'} grupos.`);
   } finally {
     const aba = await chrome.tabs.get(id).catch(() => null);
-    // Se o usuário assumiu a aba ou navegou para outro destino, preserve-a.
-    if (aba && !aba.active && /^https:\/\/www\.facebook\.com\/(groups\/joins|login|checkpoint)([/?#]|$)/.test(aba.pendingUrl || aba.url)) {
+    // Em caso de falha a lista fica disponível para concluir a rolagem manualmente.
+    if (!manual && sucesso && aba && !aba.pendingUrl && /^https:\/\/www\.facebook\.com\/groups\/joins\/?([?#]|$)/.test(aba.url)) {
       await chrome.tabs.remove(id).catch(() => {});
     }
   }
@@ -419,7 +438,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
 
 chrome.runtime.onMessage.addListener((msg, sender, responder) => {
   if (msg?.acao === 'BUSCAR_GRUPOS') {
-    buscarGrupos(sender.tab?.windowId).then(responder, erro => responder({ ok: false, motivo: erro.message }));
+    buscarGrupos(sender.tab?.windowId, Boolean(msg.manual), msg.buscaId).then(responder, erro => responder({ ok: false, motivo: erro.message }));
     return true;
   }
   if (!['INICIAR_FILA','PARAR_FILA','ALTERAR_IMAGEM'].includes(msg?.acao)) return;

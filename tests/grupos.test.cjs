@@ -8,16 +8,18 @@ const base = 'https://www.facebook.com/groups/';
 async function simular(modo) {
   let receber, url, ciclos = 0;
   const removidas = [];
+  const progresso = [];
   const evento = { addListener() {}, removeListener() {} };
   const chrome = {
     action: { onClicked: evento }, alarms: { onAlarm: evento },
     storage: { local: { get: async () => ({}) } },
-    runtime: { onMessage: { addListener(fn) { receber = fn; } } },
+    runtime: { onMessage: { addListener(fn) { receber = fn; } }, async sendMessage(m) { progresso.push(m.progresso); } },
     tabs: {
       onUpdated: evento,
+      async query() { url = base + 'joins/'; return [{ id: 42, url }]; },
       async create(op) {
         assert.equal(op.url, base + 'joins/');
-        assert.equal(op.active, false);
+        assert.equal(op.active, true);
         assert.equal(op.windowId, 7);
         url = modo === 'login' ? 'https://www.facebook.com/login/' : op.url;
         return { id: 42 };
@@ -38,7 +40,16 @@ async function simular(modo) {
     scrollingElement: { scrollHeight: 800, clientHeight: 800, scrollTop: 0 },
     querySelector() { return null; },
     querySelectorAll(seletor) {
-      if (!seletor.startsWith('a[')) return modo === 'travada' ? [{ innerText: 'Seus grupos (78)' }] : [];
+      if (!seletor.startsWith('a[')) {
+        if (['travada','real'].includes(modo)) return [{ innerText: 'Todos os grupos dos quais você participa (78)' }];
+        return modo === 'manual' ? [{ innerText: 'All groups you’ve joined (3)' }] : [];
+      }
+      if (modo === 'real' || modo === 'manual') {
+        const n = modo === 'manual' ? 3 : ciclos < 25 ? 20 : ciclos < 30 ? 60 : 78;
+        return Array.from({ length: n }, (_, i) => ({
+          href: base + (i+1) + '/', innerText: 'privado ' + i, closest: () => null
+        }));
+      }
       if (modo === 'lotes' || modo === 'travada') {
         if (painel.scrollTop >= painel.scrollHeight - painel.clientHeight && !aguardando) aguardando = ciclos + 8;
         if (modo === 'lotes' && aguardando && ciclos >= aguardando) {
@@ -64,8 +75,10 @@ async function simular(modo) {
     get location() { return new URL(url); },
     setTimeout(fn, ms) { if (ms <= 1000) { ciclos++; queueMicrotask(fn); } }, clearTimeout() {}
   });
-  const resposta = await new Promise(resolve => receber({ acao: 'BUSCAR_GRUPOS' }, { tab: { windowId: 7 } }, resolve));
-  assert.deepEqual(removidas, modo === 'ativa' ? [] : [42]);
+  const resposta = await new Promise(resolve => receber({ acao: 'BUSCAR_GRUPOS', buscaId: 1, manual: modo === 'manual' }, { tab: { windowId: 7 } }, resolve));
+  assert.deepEqual(removidas, resposta.ok && modo !== 'manual' ? [42] : []);
+  assert.doesNotMatch(progresso.join(' '), /privado|facebook/);
+  if (modo === 'real') assert.deepEqual(progresso.map(p => p.split(' · ')[0]), ['20 de 78','60 de 78','78 de 78']);
   return resposta;
 }
 
@@ -83,7 +96,12 @@ test('lista dinâmica com altura constante, duplicatas e rotas inválidas', asyn
   const r = await simular();
   assert.deepEqual(Array.from(r.grupos, g => g.url), [base + 'abc/', base + '123/']);
 });
-test('preserva aba assumida pelo usuário', async () => assert.ok((await simular('ativa')).ok));
+test('título observado no Chrome impede aceitar o primeiro lote estável', async () => {
+  assert.equal((await simular('real')).grupos.length, 78);
+});
+test('importação manual respeita o total em inglês e mantém a aba existente', async () => {
+  assert.equal((await simular('manual')).grupos.length, 3);
+});
 test('histórico local preserva linhas, rascunho, fila e falhas de gravação sem enviar comandos', async () => {
   const dados = { mensagem: 'Texto da fila' };
   let aceitar = false, falhar = false, comandos = 0;
@@ -92,7 +110,7 @@ test('histórico local preserva linhas, rascunho, fila e falhas de gravação se
     const criar = () => ({ value: '', classList: { remove() {} },
       append() {}, replaceChildren() {}, addEventListener(tipo, fn) { this[tipo] = fn; } });
     const document = { createElement: criar, getElementById: id => elementos[id] ??= criar() };
-    const chrome = { tabs: { query: async () => [] }, runtime: { sendMessage() { comandos++; } },
+    const chrome = { tabs: { query: async () => [] }, runtime: { onMessage: { addListener() {} }, sendMessage() { comandos++; } },
       storage: { onChanged: { addListener() {} }, local: {
         get: (_, fn) => fn(dados), set: async d => {
           if (falhar) throw Error('quota');
@@ -140,17 +158,25 @@ test('painel mantém cache em falha e restaura seleção após nova busca', asyn
   const antigo = [{ nome: 'Teste', url: base + 'ABC/', selecionado: true }];
   let cache = antigo;
   let resposta = { ok: false };
-  const chrome = { tabs: { query: async () => [] }, runtime: { sendMessage: async () => resposta },
+  const chrome = { tabs: { query: async () => [] }, runtime: { onMessage: { addListener() {} }, getManifest: () => ({ version: 'teste' }), sendMessage: async () => resposta },
     storage: { onChanged: { addListener() {} }, local: {
       get: (_, fn) => fn({ gruposSalvos: cache }), set: async d => { cache = d.gruposSalvos; }
     } } };
-  vm.runInNewContext(fonte('app.js'), { chrome, document, setInterval() {} });
+  let aceitar = false;
+  vm.runInNewContext(fonte('app.js'), { chrome, document, setInterval() {}, confirm: () => aceitar });
   const btn = elementos.btnPuxarGrupos;
   await btn.click();
   assert.equal(cache, antigo);
+  assert.match(elementos.log.textContent, /Cache mantido: 1/);
   assert.equal(btn.disabled, false);
   resposta = await simular();
   await btn.click();
+  assert.equal(cache, antigo);
+  aceitar = true;
+  document.getElementById('filtroGrupos').value = 'filtro';
+  await btn.click();
+  assert.equal(elementos.filtroGrupos.value, '');
+  assert.match(elementos.log.textContent, /Coleta nova: 2/);
   assert.equal(cache[0].selecionado, true);
   assert.equal(cache[1].selecionado, false);
   assert.match(elementos.contadorGrupos.textContent, /^1 .* de 2$/);

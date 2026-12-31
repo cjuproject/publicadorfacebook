@@ -2,7 +2,7 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão experimental 2.4.5. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
+> **Status:** versão experimental 2.4.6. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
 
 ## Funcionalidades presentes nesta versão
 
@@ -41,9 +41,19 @@ fb-autoposter/
 
 No Microsoft Edge, acesse `edge://extensions` e siga os mesmos passos.
 
+### Atualização sem remover a extensão
+
+Salve o rascunho, aguarde a fila terminar e feche o painel. Atualize os arquivos na mesma pasta que já contém o `manifest.json` carregado pelo navegador. No mesmo perfil, use **Recarregar** no cartão da extensão e abra o painel novamente. Confira a versão e o histórico. Não desinstale a extensão nem limpe os dados dela. Outra pasta ou perfil pode criar uma instalação separada. Faça uma cópia particular dos textos importantes antes da atualização.
+
 ## Uso e resultados
 
-Clique em **Puxar meus grupos**. A extensão abre uma aba temporária em segundo plano na mesma janela, acessa `/groups/joins/` e rola a lista. Aguarde o resultado no registro. Se o Facebook exigir login, use **Conectar ao Facebook**, conclua o acesso e repita a busca. O indicador de aba aberta não confirma o login.
+Clique em **Puxar meus grupos**. A extensão abre uma aba temporária visível na mesma janela, acessa `/groups/joins/` e rola a lista. Mantenha essa aba em primeiro plano até ela fechar. Se o Facebook exigir login, conclua o acesso normalmente e repita a busca. O indicador de aba aberta não confirma o login.
+
+O registro mostra a versão, a quantidade anterior em cache, o progresso e o motivo da parada. **Cache mantido** significa que a lista exibida continua sendo a anterior. **Coleta nova** informa quantos grupos foram lidos nesta tentativa. Se o título não revelar o total, a extensão pede confirmação antes de usar uma lista possivelmente parcial. O filtro é limpo após importar.
+
+Se a paginação travar, deixe uma única aba de [grupos dos quais participa](https://www.facebook.com/groups/joins/) aberta na mesma janela. Role até o final, aguarde os novos lotes e repita até alcançar o total indicado. Volte ao painel e clique em **Importar da aba aberta**. Essa opção lê os itens presentes na página sem fechar a aba. Se o Facebook descartar linhas antigas, a leitura manual pode ficar incompleta. Tente a busca automática novamente.
+
+Use apenas contas e grupos em que tenha autorização. Prefira perfis de navegador separados para contas diferentes, pois o cache e o histórico são compartilhados no perfil. Ao relatar um problema, compartilhe somente a versão, as contagens e o motivo da parada. O progresso da busca não inclui nomes nem endereços de grupos. Outros registros da fila podem conter endereços privados.
 
 A busca preserva as seleções dos endereços reencontrados. Uma busca bem-sucedida substitui a lista salva. Erros e resultados vazios mantêm a lista anterior. Confira os grupos antes de iniciar a fila, especialmente ao trocar de conta. O contador inclui seleções ocultas pelo filtro.
 
@@ -92,6 +102,10 @@ Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions
 - Permitir consulta e limpeza do histórico local.
 
 ## Histórico de versões
+
+### 2.4.6 — Conferência do total e recuperação
+
+A busca reconhece o título “Todos os grupos dos quais você participa” e variantes em português e inglês. O total depende da conta. A coleta automática usa uma aba visível e compara links únicos com o número indicado. Layouts diferentes, outros idiomas, conexão lenta e listas que excedam quatro minutos de coleta podem exigir conferência manual.
 
 ### 2.4.5 — Paginação e histórico local
 

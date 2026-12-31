@@ -48,7 +48,7 @@ function formatarTempo(seg) {
 function atualizarPainelFila() {
   document.getElementById('btnSalvarTexto').disabled = !historicoPronto || salvandoTexto;
   document.getElementById('btnUsarTexto').disabled = !historico.length || estadoFilaLocal.filaAtiva || salvandoTexto;
-  for (const id of ['btnIniciar','imagemInput','btnRemoverImg','btnPuxarGrupos','mensagem','delayMin','delayMax']) {
+  for (const id of ['btnIniciar','imagemInput','btnRemoverImg','btnPuxarGrupos','btnImportarAba','mensagem','delayMin','delayMax']) {
     document.getElementById(id).disabled = estadoFilaLocal.filaAtiva || buscando || lendoImagem;
   }
   const total = Array.isArray(estadoFilaLocal.filaGrupos) ? estadoFilaLocal.filaGrupos.length : 0;
@@ -303,34 +303,51 @@ document.getElementById('btnConectarFB').addEventListener('click', async () => {
   }
 });
 
-document.getElementById('btnPuxarGrupos').addEventListener('click', async () => {
+let buscaId;
+chrome.runtime.onMessage.addListener(msg => {
+  if (buscando && msg.acao === 'PROGRESSO_GRUPOS' && msg.buscaId === buscaId) addLog(msg.progresso);
+});
+document.getElementById('btnPuxarGrupos').addEventListener('click', () => importarGrupos(false));
+document.getElementById('btnImportarAba').addEventListener('click', () => importarGrupos(true));
+
+async function importarGrupos(manual) {
   const btn = document.getElementById('btnPuxarGrupos');
   buscando = btn.disabled = true;
   btn.textContent = 'Buscando...';
 
   atualizarPainelFila();
-  addLog('Carregando seus grupos em uma aba temporária...');
+  buscaId = Date.now();
+  const anterior = gruposCarregados.length;
+  addLog(`v${chrome.runtime.getManifest().version} · Cache anterior: ${anterior}. ` +
+    (manual ? 'Lendo a lista aberta.' : 'Mantenha a aba de grupos visível durante a rolagem automática.'));
   try {
-    const resposta = await chrome.runtime.sendMessage({ acao: 'BUSCAR_GRUPOS' });
+    const resposta = await chrome.runtime.sendMessage({ acao: 'BUSCAR_GRUPOS', manual, buscaId });
     if (!resposta?.ok) throw new Error(resposta?.motivo || 'Busca interrompida.');
+    addLog(`Coleta nova: ${resposta.grupos.length}. ${resposta.motivo}`);
+    const aviso = resposta.confirmado === false ? 'O total do Facebook não foi reconhecido. A lista pode estar incompleta.'
+      : resposta.grupos.length < anterior ? 'A coleta tem menos grupos que a lista salva.' : '';
+    if (aviso && !confirm(`${aviso} Usar os ${resposta.grupos.length} grupos coletados no lugar dos ${anterior} anteriores?`)) {
+      throw new Error('Substituição cancelada.');
+    }
     const selecoes = new Set(gruposCarregados.filter(g => g.selecionado).map(g => g.url.toLowerCase()));
     const gruposSalvos = resposta.grupos.map(g => ({ ...g, selecionado: selecoes.has(g.url) }));
     await chrome.storage.local.set({ gruposSalvos });
     gruposCarregados = gruposSalvos;
-    renderizarGrupos(document.getElementById('filtroGrupos').value);
-    fbStatusEl.textContent = 'Facebook: grupos carregados';
+    document.getElementById('filtroGrupos').value = '';
+    renderizarGrupos();
+    fbStatusEl.textContent = resposta.confirmado ? 'Facebook: total conferido' : 'Facebook: total não confirmado';
     fbStatusEl.className = 'badge ok';
     addLog(gruposSalvos.length + ' grupo(s) importado(s).');
   } catch (erro) {
     fbStatusEl.textContent = 'Facebook: busca incompleta';
     fbStatusEl.className = 'badge err';
-    addLog(erro.message + ' Lista anterior mantida.');
+    addLog(erro.message + ` Cache mantido: ${anterior}. Role até o fim em facebook.com/groups/joins/ e clique em “Importar da aba aberta”.`);
   } finally {
     buscando = false;
     btn.textContent = 'Puxar meus grupos';
     atualizarPainelFila();
   }
-});
+}
 
 document.getElementById('filtroGrupos').addEventListener('input', (e) => {
   renderizarGrupos(e.target.value);
