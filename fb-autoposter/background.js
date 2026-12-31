@@ -1,4 +1,6 @@
 const ALARME_FILA = 'fb_autoposter_turno';
+const JOINS = 'https://www.facebook.com/groups/joins/';
+const reservados = new Set('feed discover joins notifications create category categories search media files members invites requests suggestions admin manage yourgroups'.split(' '));
 let abaTrabalhoId = null;
 
 function normalizarUrlGrupo(url) {
@@ -6,7 +8,7 @@ function normalizarUrlGrupo(url) {
     const u = new URL(url);
     if (u.origin !== 'https://www.facebook.com') return '';
     const m = u.pathname.match(/^\/groups\/([a-z0-9._-]+)\/?$/i);
-    if (m && m[1]) {
+    if (m && !reservados.has(m[1].toLowerCase())) {
       return `https://www.facebook.com/groups/${m[1].toLowerCase()}/`;
     }
   } catch {
@@ -71,6 +73,63 @@ function esperarCarregamento(tabId, timeoutMs = 20000) {
       if (tab.status === 'complete' && !tab.pendingUrl) terminar(true);
     }, () => terminar(false));
   });
+}
+
+// Executada no contexto isolado da aba temporária.
+function lerPaginaGrupos() {
+  if (location.origin !== 'https://www.facebook.com' || !/^\/groups\/joins\/?$/.test(location.pathname)
+      || document.querySelector('input[type="password"]')) return null;
+  const raiz = document.querySelector('main, [role="main"]') || document;
+  const links = [];
+  for (const a of raiz.querySelectorAll('a[href*="/groups/"]')) {
+    if (a.closest('nav, [role="navigation"], [role="dialog"]')) continue;
+    const nome = a.innerText?.trim().split('\n')[0] || a.getAttribute('aria-label')?.trim();
+    if (nome) links.push({ nome, url: a.href });
+  }
+  let painel = raiz;
+  while (painel && painel !== document) {
+    if (painel.scrollHeight > painel.clientHeight && /auto|scroll/.test(getComputedStyle(painel).overflowY)) {
+      painel.scrollTop = painel.scrollHeight;
+      break;
+    }
+    painel = painel.parentElement;
+  }
+  const altura = document.scrollingElement.scrollHeight;
+  window.scrollTo(0, altura);
+  return { links, altura: altura + (painel?.scrollHeight || 0),
+    carregando: Boolean(raiz.querySelector('[aria-busy="true"], [role="progressbar"]')) };
+}
+
+async function buscarGrupos(windowId) {
+  const { id } = await chrome.tabs.create({ windowId, url: JOINS, active: false });
+  try {
+    if (!await esperarCarregamento(id, 25000)) throw new Error('A lista demorou para abrir ou a aba foi fechada.');
+    const grupos = new Map();
+    let anterior = '';
+    let estavel = 0;
+    for (let i = 0; i < 90; i++) {
+      const [res] = await chrome.scripting.executeScript({ target: { tabId: id }, func: lerPaginaGrupos });
+      if (!res?.result) throw new Error('Verifique o login no Facebook e tente novamente.');
+      const { links, altura, carregando } = res.result;
+      for (const link of links) {
+        const url = normalizarUrlGrupo(link.url);
+        if (url && !grupos.has(url)) grupos.set(url, { url, nome: link.nome });
+      }
+      const estado = altura + '/' + grupos.size;
+      estavel = !carregando && estado === anterior ? estavel + 1 : 0;
+      if (grupos.size && estavel >= 5) return { ok: true, grupos: [...grupos.values()] };
+      if (!grupos.size && i >= 19) throw new Error('Nenhum grupo identificado. Confira a sessão do Facebook.');
+      anterior = estado;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    throw new Error('A lista não terminou de carregar. Tente novamente.');
+  } finally {
+    const aba = await chrome.tabs.get(id).catch(() => null);
+    // Se o usuário assumiu a aba ou navegou para outro destino, preserve-a.
+    if (aba && !aba.active && /^https:\/\/www\.facebook\.com\/(groups\/joins|login|checkpoint)([/?#]|$)/.test(aba.pendingUrl || aba.url)) {
+      await chrome.tabs.remove(id).catch(() => {});
+    }
+  }
 }
 
 async function publicar(idTurno, destino) {
@@ -330,6 +389,10 @@ chrome.alarms.onAlarm.addListener(alarm => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, responder) => {
+  if (msg?.acao === 'BUSCAR_GRUPOS') {
+    buscarGrupos(sender.tab?.windowId).then(responder, erro => responder({ ok: false, motivo: erro.message }));
+    return true;
+  }
   if (!['INICIAR_FILA','PARAR_FILA','ALTERAR_IMAGEM'].includes(msg?.acao)) return;
   serializar(async () => {
     if (msg.acao === 'ALTERAR_IMAGEM') {

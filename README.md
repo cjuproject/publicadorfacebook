@@ -2,7 +2,7 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão experimental 2.4.3. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
+> **Status:** versão experimental 2.4.4. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
 
 ## Funcionalidades presentes nesta versão
 
@@ -37,11 +37,15 @@ fb-autoposter/
 3. Abra `chrome://extensions` no Google Chrome ou a página de extensões do navegador Chromium compatível.
 4. Ative **Modo do desenvolvedor**.
 5. Clique em **Carregar sem compactação** e selecione a pasta `fb-autoposter`.
-6. Abra o Facebook em uma aba, faça login normalmente e abra o painel da extensão.
+6. Faça login no Facebook no mesmo perfil do navegador e abra o painel da extensão. A aba do Facebook pode ser fechada.
 
 No Microsoft Edge, acesse `edge://extensions` e siga os mesmos passos.
 
 ## Uso e resultados
+
+Clique em **Puxar meus grupos**. A extensão abre uma aba temporária em segundo plano na mesma janela, acessa `/groups/joins/` e rola a lista. Aguarde o resultado no registro. Se o Facebook exigir login, use **Conectar ao Facebook**, conclua o acesso e repita a busca. O indicador de aba aberta não confirma o login.
+
+A busca preserva as seleções dos endereços reencontrados. Uma busca bem-sucedida substitui a lista salva. Erros e resultados vazios mantêm a lista anterior. Confira os grupos antes de iniciar a fila, especialmente ao trocar de conta. O contador inclui seleções ocultas pelo filtro.
 
 Selecione pelo menos dois grupos diferentes, confira o texto e a imagem opcional (até 4 MB) e inicie a fila. O intervalo mínimo aceito é de 30 segundos. A extensão usa a sessão do Facebook aberta no navegador. A opção Google foi retirada porque não havia um cliente OAuth configurado.
 
@@ -71,6 +75,8 @@ O projeto usa APIs de extensão do Chromium e Manifest V3. A compatibilidade com
 
 Na raiz do repositório, use `node --test` com Node.js 22 ou superior. Os testes simulam as APIs do Chromium e não acessam o Facebook.
 
+Para testar apenas a importação, execute `node --test tests/grupos.test.cjs`. Os cenários cobrem carregamento gradual, links duplicados e inválidos, login, falha de leitura, lista vazia, aba ativada pelo usuário e recuperação de seleções. Para conferir manualmente sem enviar nada, feche as abas do Facebook mantendo a sessão e clique em **Puxar meus grupos**. Compare com a lista do Facebook e repita com o feed aberto. Não inicie a fila.
+
 Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions`, confira a rejeição de um único grupo e use apenas grupos de teste autorizados. Verifique texto, imagem, moderação, cancelamento, fechamento da aba e reinício durante a espera. Compare o resumo com o resultado visível em cada grupo antes de repetir uma tentativa.
 
 ## Próximos passos
@@ -80,6 +86,10 @@ Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions
 - Permitir consulta e limpeza do histórico local.
 
 ## Histórico de versões
+
+### 2.4.4 — Busca automática de grupos
+
+A busca anterior aceitava atalhos do feed como resultado suficiente. Agora a extensão consulta diretamente a lista de grupos e aguarda cinco leituras estáveis, com limite de 90 leituras. A aba temporária é fechada quando permanece em segundo plano em uma rota reconhecida. Atrasos na paginação ou mudanças na interface podem produzir listas parciais. O painel volta a habilitar os controles mesmo se o armazenamento falhar.
 
 ### 2.4.3 — Clique automático em Postar
 
