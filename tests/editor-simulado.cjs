@@ -16,7 +16,8 @@ async function testar() {
     const page = await ctx.newPage();
     for (const modo of ['anexo', 'texto', 'imagem', 'cancelada', 'alterado', 'semFoto',
       'destino', 'desabilitado', 'ambiguo', 'semConfirmacao', 'cartao', 'cancelarNoPressionar',
-      'trocarNoPressionar', 'anexoIngles']) {
+      'trocarNoPressionar', 'anexoIngles', 'multilinha', 'blocos', 'linkAlterado',
+      'palavrasUnidas', 'auxiliar', 'colagemParcial', 'textoExtra', 'linhaPerdida']) {
       await page.setContent(`<button id="abrir">Escreva algo...</button>
         <main hidden><div role="dialog"><h2>Criar post</h2></div>
         <button aria-label="Postar anonimamente">Postar</button>
@@ -32,6 +33,18 @@ async function testar() {
           imagemSalva: modo === 'texto' ? null : { name: 'foto.png', type: 'image/png',
             dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=' } };
         const chrome = { storage: { local: { get: async () => ({ ...cfg }) } } };
+        const campo = $('[contenteditable]');
+        if (['multilinha','colagemParcial'].includes(modo)) {
+          cfg.mensagem = 'Primeira frase\nSegunda frase\n\nTerceira frase\nSite\nexample.org';
+          campo.dataset.lexicalEditor = 'true';
+          campo.oninput = () => { campo.textContent = cfg.mensagem.replace(/\n/g, ''); };
+          campo.onpaste = e => {
+            e.preventDefault();
+            const texto = e.clipboardData.getData('text/plain');
+            campo.innerText = modo === 'colagemParcial' ? texto.slice(0, 15) : texto;
+          };
+        }
+        if (modo === 'palavrasUnidas') cfg.mensagem = 'Uma palavra';
         let tempo = 1000, cliques = 0, incorretos = 0, pressionado = false;
         const data = { now: () => tempo };
         $('#abrir').onclick = () => {
@@ -52,6 +65,12 @@ async function testar() {
             if (modo === 'anexoIngles') $('section').innerHTML =
               '<button aria-label="Edit photo/video"></button><button aria-label="Remove attachment"></button>';
             if (modo === 'alterado') $('[contenteditable]').innerText = 'Texto diferente';
+            if (modo === 'blocos') campo.innerHTML = '<div style="display:inline">Teste</div><div style="display:inline">Link&nbsp;<a>https://example.org</a></div>';
+            if (modo === 'auxiliar') campo.innerHTML = '<p>Teste</p><p>Link <a>https://example.org</a><span aria-hidden="true" contenteditable="false" style="position:absolute;left:-10000px">Ajuda</span></p>';
+            if (modo === 'linkAlterado') campo.innerHTML = '<p>Teste</p><p>Link <a>https://example.net</a></p>';
+            if (modo === 'palavrasUnidas') campo.innerHTML = '<span>Uma</span><span>palavra</span>';
+            if (modo === 'textoExtra') campo.innerHTML += '<span aria-hidden="true">Outro texto</span>';
+            if (modo === 'linhaPerdida') campo.innerText = 'TesteLink https://example.org';
             if (modo === 'destino') destino.pathname = '/groups/456/';
             if (modo === 'desabilitado') $('#final').setAttribute('aria-disabled', 'true');
             if (modo === 'ambiguo') $('main').append($('#final').cloneNode(true));
@@ -73,12 +92,15 @@ async function testar() {
         return { resultado, cliques, incorretos, pressionado };
       }, { modo, publicar });
       console.log(modo, obtido);
-      const clicar = ['anexo','texto','imagem','semConfirmacao','anexoIngles'].includes(modo);
+      const clicar = ['anexo','texto','imagem','semConfirmacao','anexoIngles','multilinha','blocos','auxiliar'].includes(modo);
       assert.equal(obtido.incorretos, 0);
       assert.equal(obtido.cliques, Number(clicar));
       assert.equal(obtido.pressionado, clicar || modo.endsWith('NoPressionar'));
       if (clicar) assert.equal(obtido.resultado.estado, modo === 'semConfirmacao' ? 'indeterminada' : 'publicada');
       else assert.ok(obtido.resultado.motivo);
+      if (modo === 'colagemParcial') assert.match(obtido.resultado.motivo, /colagem, conteúdo divergente/);
+      if (modo === 'linhaPerdida') assert.match(obtido.resultado.motivo, /inserção direta, separadores divergentes/);
+      if (modo === 'linkAlterado') assert.doesNotMatch(obtido.resultado.motivo, /example|https/);
     }
   } finally {
     await browser.close();

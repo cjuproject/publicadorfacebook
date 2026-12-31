@@ -273,13 +273,52 @@ async function publicar(idTurno, destino) {
     if (!await esperar(previa, 12000)) return { motivo: 'Sem prévia da imagem' };
   }
 
-  const editorAtual = () => dialog.querySelector('[contenteditable="true"]');
-  const normalizar = texto => texto.normalize('NFC').replace(/\u200b/g, '').replace(/\s+/g, ' ').trim();
+  const editorAtual = () => dialog.querySelector('[contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"][role="textbox"]')
+    || dialog.querySelector('[contenteditable="true"]');
+  const normalizar = texto => (texto || '').normalize('NFC').replace(/[\u200b\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  const esperado = normalizar(cfg.mensagem);
+  let insercao = 'sem texto';
+  // Só reconstitui separadores estruturais. Spans e links continuam na mesma linha.
+  const lerBlocos = no => {
+    if (no.nodeType === 3) return no.nodeValue;
+    if (no.nodeType !== 1) return '';
+    if (no.tagName === 'BR') return '\n';
+    const estilo = getComputedStyle(no);
+    if (no.hidden || estilo.display === 'none' || estilo.visibility === 'hidden') return '';
+    if (no.matches('[aria-hidden="true"][contenteditable="false"]') &&
+        estilo.position === 'absolute' && no.getBoundingClientRect().right < 0) return '';
+    const conteudo = Array.from(no.childNodes, lerBlocos).join('');
+    return no.matches('p, div, li') ? '\n' + conteudo + '\n' : conteudo;
+  };
+  const conferirTexto = campo => {
+    const lido = normalizar(campo.innerText);
+    if (lido === esperado) return '';
+    const blocos = campo.childNodes ? normalizar(lerBlocos(campo)) : lido;
+    if (esperado && blocos === esperado) return '';
+    const tipo = !lido ? 'campo vazio' : lido.replace(/ /g, '') === esperado.replace(/ /g, '')
+      ? 'separadores divergentes' : 'conteúdo divergente';
+    return `Texto do editor difere da mensagem (${insercao}, ${tipo}, esperado ${esperado.length}, visível ${lido.length}, blocos ${blocos.length}). Nenhum clique.`;
+  };
   const editor = await esperar(editorAtual, 8000);
   if (!editor || normalizar(editor.innerText)) return { motivo: 'Editor ausente ou ocupado' };
   if (cfg.mensagem) {
     editor.focus();
-    document.execCommand('insertText', false, cfg.mensagem);
+    // O Lexical pode concatenar parágrafos quando insertText recebe várias linhas.
+    // Entregue texto simples ao manipulador do editor sem acessar o clipboard do sistema.
+    let tratado = false;
+    if (/[\r\n]/.test(cfg.mensagem) && typeof ClipboardEvent === 'function' && typeof DataTransfer === 'function') {
+      const dados = new DataTransfer();
+      insercao = 'colagem';
+      dados.setData('text/plain', cfg.mensagem);
+      tratado = !editor.dispatchEvent(new ClipboardEvent('paste', {
+        bubbles: true, cancelable: true, clipboardData: dados
+      }));
+    }
+    if (!tratado && editor.isConnected && editorAtual() === editor && !normalizar(editor.innerText)) {
+      if (document.activeElement && document.activeElement !== editor) return { motivo: 'Editor perdeu o foco antes da inserção' };
+      insercao = 'inserção direta';
+      document.execCommand('insertText', false, cfg.mensagem);
+    }
   }
 
   // O editor pode recriar os elementos ao formatar links ou concluir o upload.
@@ -288,7 +327,8 @@ async function publicar(idTurno, destino) {
     if (!dialog.isConnected || !visivel(dialog)) return 'Janela de publicação fechada';
     const campo = editorAtual();
     if (!campo || !campo.isConnected) return 'Editor indisponível após preencher';
-    if (normalizar(campo.innerText) !== normalizar(cfg.mensagem)) return 'Texto do editor difere da mensagem';
+    const erroTexto = conferirTexto(campo);
+    if (erroTexto) return erroTexto;
     if (Boolean(cfg.imagemSalva) !== Boolean(previa())) return 'Anexo divergente após processamento';
     if (!acharBotaoPostar()) return 'Botão Postar ausente, ambíguo ou desativado';
     return '';

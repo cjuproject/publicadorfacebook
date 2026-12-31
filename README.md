@@ -2,7 +2,7 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão experimental 2.4.7. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
+> **Status:** versão experimental 2.4.8. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
 
 ## Funcionalidades presentes nesta versão
 
@@ -102,6 +102,14 @@ Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions
 - Permitir consulta e limpeza do histórico local.
 
 ## Histórico de versões
+
+### 2.4.8 — Texto com várias linhas e validação do editor
+
+Para mensagens com várias linhas, a extensão oferece texto simples ao evento de colagem do editor, sem ler nem alterar a área de transferência do sistema. Se o evento não for tratado e o mesmo campo continuar vazio e focado, tenta a inserção direta. Não repete a inserção sobre um texto parcial.
+
+A validação compara o texto visível e, em caso de diferença, reconstrói parágrafos e quebras da estrutura do editor. Espaços repetidos e quebras equivalem a um separador. A extensão não remove todos os espaços para aprovar a mensagem. Um link com texto diferente, palavras unidas sem separador estrutural ou conteúdo extra continuam impedindo o clique.
+
+Se aparecer **Texto do editor difere da mensagem**, o registro indica o método, o tipo de diferença e os comprimentos normalizados, sem reproduzir a mensagem. A tentativa termina como falha antes do clique. A fila pode passar para **Aguardando** e seguir para o próximo grupo mesmo assim. Se a falha se repetir, pare a fila e confira os resultados antes de reiniciar. Os testes offline simulam esses casos. A interface real pode tratar eventos de colagem de outra forma.
 
 ### 2.4.7 — Reconhecimento da foto após o processamento
 
