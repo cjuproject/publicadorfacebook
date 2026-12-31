@@ -3,6 +3,10 @@ let gruposCarregados = [];
 let buscando = false;
 let lendoImagem = false;
 let imagemSalva = null;
+let historico = [];
+let historicoPronto = false;
+let salvandoTexto = false;
+const seletorTexto = document.getElementById('historicoTextos');
 
 const logEl = document.getElementById('log');
 const listaEl = document.getElementById('listaGrupos');
@@ -42,7 +46,9 @@ function formatarTempo(seg) {
 }
 
 function atualizarPainelFila() {
-  for (const id of ['btnIniciar','imagemInput','btnRemoverImg','btnPuxarGrupos','mensagem','delayMin','delayMax']) {
+  document.getElementById('btnSalvarTexto').disabled = !historicoPronto || salvandoTexto;
+  document.getElementById('btnUsarTexto').disabled = !historico.length || estadoFilaLocal.filaAtiva || salvandoTexto;
+  for (const id of ['btnIniciar','imagemInput','btnRemoverImg','btnPuxarGrupos','btnImportarAba','mensagem','delayMin','delayMax']) {
     document.getElementById(id).disabled = estadoFilaLocal.filaAtiva || buscando || lendoImagem;
   }
   const total = Array.isArray(estadoFilaLocal.filaGrupos) ? estadoFilaLocal.filaGrupos.length : 0;
@@ -71,7 +77,7 @@ function atualizarContadorCaracteres() {
 }
 
 function atualizarContadorGrupos() {
-  const total = document.querySelectorAll('.chk-grupo:checked').length;
+  const total = gruposCarregados.filter(g => g.selecionado).length;
   contadorEl.textContent = `${total} selecionado(s) de ${gruposCarregados.length}`;
 }
 
@@ -134,207 +140,69 @@ function renderizarGrupos(filtro = '') {
 }
 
 async function verificarAbaFacebook() {
-  const abasFB = await chrome.tabs.query({ url: '*://*.facebook.com/*' });
+  const abasFB = await chrome.tabs.query({ currentWindow: true, url: '*://*.facebook.com/*' });
   if (abasFB.length > 0) {
-    fbStatusEl.textContent = 'Facebook: conectado';
+    fbStatusEl.textContent = 'Facebook: aba aberta';
     fbStatusEl.className = 'badge ok';
     return abasFB[0];
   } else {
-    fbStatusEl.textContent = 'Facebook: desconectado';
+    fbStatusEl.textContent = 'Facebook: sem aba aberta';
     fbStatusEl.className = 'badge err';
     return null;
   }
 }
 
-async function lerGruposDaAbaAberta() {
-  const aba = await verificarAbaFacebook();
-  if (!aba) {
-    addLog('Nenhuma aba do Facebook aberta. Deixe o Facebook aberto e logado em uma aba.');
-    return null;
-  }
-
-  addLog(`Buscando todos os grupos na sessão da aba ${aba.id}...`);
-
-  const selecoesAnteriores = new Map(
-    gruposCarregados.map(g => [g.url, Boolean(g.selecionado)])
-  );
-
-  try {
-    const [res] = await chrome.scripting.executeScript({
-      target: { tabId: aba.id },
-      func: async () => {
-        const ignorar = new Set([
-          'feed', 'discover', 'joins', 'notifications', 'create',
-          'category', 'categories', 'search', 'media', 'files', 'members', ''
-        ]);
-        const mapa = new Map();
-
-        const adicionar = (slug, nome) => {
-          if (!slug || ignorar.has(slug) || (/^\d+$/.test(slug) === false && slug.length < 2)) return;
-          const urlLimpa = `https://www.facebook.com/groups/${slug}/`;
-          const nomeLimpo = (nome || '')
-            .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
-            .replace(/\\\//g, '/')
-            .replace(/\s+/g, ' ')
-            .trim();
-
-          if (nomeLimpo.length >= 2) {
-            const atual = mapa.get(urlLimpa);
-            if (!atual || nomeLimpo.length > atual.nome.length) {
-              mapa.set(urlLimpa, { nome: nomeLimpo, url: urlLimpa, selecionado: false });
-            }
-          }
-        };
-
-        const extrairDoHtml = (html) => {
-          const padroes = [
-            /"url"\s*:\s*"https?:\\\/\\\/(?:www\.|m\.)?facebook\.com\\\/groups\\\/([^"\\/?#]+)\\\/?"[^}]{0,260}?"name"\s*:\s*"([^"]{2,120})"/g,
-            /"\/groups\/([^"\\/?#]+)\/?".{0,220}?"name"\s*:\s*"([^"]{2,120})"/g,
-            /groups\/([a-zA-Z0-9._-]+)\/?["'][^>]*>([^<]{2,100})</g
-          ];
-
-          for (const rx of padroes) {
-            let m;
-            while ((m = rx.exec(html)) !== null) {
-              adicionar(m[1], m[2]);
-            }
-          }
-        };
-
-        const extrairDoDom = () => {
-          document.querySelectorAll('a[href*="/groups/"]').forEach(a => {
-            const m = (a.href || '').match(/facebook\.com\/groups\/([^\/\?#]+)/);
-            if (!m) return;
-            const slug = m[1];
-            if (ignorar.has(slug)) return;
-            const aria = a.getAttribute('aria-label') || '';
-            const texto = (a.innerText || aria || '').split('\n')[0].trim();
-            adicionar(slug, texto);
-          });
-        };
-
-        for (const rota of ['https://www.facebook.com/groups/joins/', 'https://www.facebook.com/groups/']) {
-          try {
-            const r = await fetch(rota, { credentials: 'include' });
-            if (r.ok) {
-              const html = await r.text();
-              extrairDoHtml(html);
-            }
-          } catch (_) {}
-        }
-
-        extrairDoDom();
-
-        if (location.pathname.includes('/groups/joins')) {
-          let alturaAnterior = 0;
-          let ciclosEstaveis = 0;
-          for (let i = 0; i < 20; i++) {
-            extrairDoDom();
-            window.scrollTo(0, document.body.scrollHeight);
-            await new Promise(r => setTimeout(r, 900));
-            const alturaAtual = document.body.scrollHeight;
-            if (alturaAtual === alturaAnterior) {
-              ciclosEstaveis++;
-              if (ciclosEstaveis >= 2) break;
-            } else {
-              ciclosEstaveis = 0;
-              alturaAnterior = alturaAtual;
-            }
-          }
-          extrairDoDom();
-        }
-
-        return {
-          grupos: Array.from(mapa.values()),
-          jaEstavaEmJoins: location.pathname.includes('/groups/joins')
-        };
-      }
-    });
-
-    let payload = res?.result || { grupos: [], jaEstavaEmJoins: false };
-
-    if (payload.grupos.length <= 1 && !payload.jaEstavaEmJoins) {
-      addLog('Carregando lista completa em /groups/joins/ na aba do Facebook...');
-      await chrome.tabs.update(aba.id, { url: 'https://www.facebook.com/groups/joins/' });
-
-      await new Promise((resolve) => {
-        const timeout = setTimeout(() => {
-          chrome.tabs.onUpdated.removeListener(onUpdated);
-          resolve();
-        }, 12000);
-
-        function onUpdated(tabId, info) {
-          if (tabId === aba.id && info.status === 'complete') {
-            clearTimeout(timeout);
-            chrome.tabs.onUpdated.removeListener(onUpdated);
-            setTimeout(resolve, 2500);
-          }
-        }
-        chrome.tabs.onUpdated.addListener(onUpdated);
-      });
-
-      const [res2] = await chrome.scripting.executeScript({
-        target: { tabId: aba.id },
-        func: async () => {
-          const ignorar = new Set([
-            'feed', 'discover', 'joins', 'notifications', 'create',
-            'category', 'categories', 'search', 'media', 'files', 'members', ''
-          ]);
-          const mapa = new Map();
-
-          const coletar = () => {
-            document.querySelectorAll('a[href*="/groups/"]').forEach(a => {
-              const m = (a.href || '').match(/facebook\.com\/groups\/([^\/\?#]+)/);
-              if (!m) return;
-              const slug = m[1];
-              if (ignorar.has(slug)) return;
-              const nome = (a.innerText || a.getAttribute('aria-label') || '').split('\n')[0].trim();
-              if (nome.length >= 2) {
-                const urlLimpa = `https://www.facebook.com/groups/${slug}/`;
-                if (!mapa.has(urlLimpa) || nome.length > mapa.get(urlLimpa).nome.length) {
-                  mapa.set(urlLimpa, { nome, url: urlLimpa, selecionado: false });
-                }
-              }
-            });
-          };
-
-          let alturaAnterior = 0;
-          let ciclosEstaveis = 0;
-          for (let i = 0; i < 20; i++) {
-            coletar();
-            window.scrollTo(0, document.body.scrollHeight);
-            await new Promise(r => setTimeout(r, 900));
-            const alturaAtual = document.body.scrollHeight;
-            if (alturaAtual === alturaAnterior) {
-              ciclosEstaveis++;
-              if (ciclosEstaveis >= 2) break;
-            } else {
-              ciclosEstaveis = 0;
-              alturaAnterior = alturaAtual;
-            }
-          }
-          coletar();
-          return Array.from(mapa.values());
-        }
-      });
-
-      payload.grupos = res2?.result || [];
-    }
-
-    return payload.grupos.map(g => ({
-      ...g,
-      selecionado: selecoesAnteriores.get(g.url) || false
-    }));
-  } catch (err) {
-    addLog('Erro ao ler a aba do Facebook: ' + err.message);
-    return null;
-  }
+function mostrarTexto() {
+  document.getElementById('previaTexto').textContent =
+    historico[seletorTexto.value]?.texto ?? 'Nenhum texto salvo.';
 }
+
+function listarTextos(itens) {
+  historico = Array.isArray(itens) ? itens : [];
+  seletorTexto.replaceChildren();
+  historico.forEach(({ texto, data }, i) => {
+    const opcao = document.createElement('option');
+    opcao.value = String(i);
+    opcao.textContent = new Date(data).toLocaleString('pt-BR') + ' — ' + texto.trim().slice(0, 70);
+    seletorTexto.append(opcao);
+  });
+  seletorTexto.value = '0';
+  mostrarTexto();
+}
+
+seletorTexto.addEventListener('change', mostrarTexto);
+document.getElementById('btnSalvarTexto').addEventListener('click', async () => {
+  const texto = mensagemEl.value;
+  if (!texto.trim()) return addLog('Digite um texto antes de salvar.');
+  if (!historicoPronto || salvandoTexto) return;
+  salvandoTexto = true;
+  atualizarPainelFila();
+  try {
+    const historicoTextos = [{ texto, data: Date.now() }, ...historico.filter(h => h.texto !== texto)];
+    await chrome.storage.local.set({ historicoTextos });
+    listarTextos(historicoTextos);
+    addLog('Texto salvo no histórico local.');
+  } catch (erro) {
+    addLog('Não foi possível salvar o texto. ' + erro.message);
+  } finally {
+    salvandoTexto = false;
+    atualizarPainelFila();
+  }
+});
+
+document.getElementById('btnUsarTexto').addEventListener('click', () => {
+  const item = historico[seletorTexto.value];
+  if (!item || estadoFilaLocal.filaAtiva || item.texto === mensagemEl.value) return;
+  if (mensagemEl.value && !confirm('Substituir o texto atual? Cancele para salvar o rascunho primeiro.')) return;
+  mensagemEl.value = item.texto;
+  atualizarContadorCaracteres();
+});
 
 setInterval(atualizarPainelFila, 1000);
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
+  if (changes.historicoTextos) listarTextos(changes.historicoTextos.newValue);
   for (const k of ['filaAtiva', 'proximoPostEm', 'indiceAtual', 'filaGrupos', 'statusFila']) {
     if (changes[k]) estadoFilaLocal[k] = changes[k].newValue;
   }
@@ -343,10 +211,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 chrome.storage.local.get([
-  'gruposSalvos', 'mensagem', 'delayMin', 'delayMax', 'imagemSalva',
+  'historicoTextos', 'gruposSalvos', 'mensagem', 'delayMin', 'delayMax', 'imagemSalva',
   'filaAtiva', 'proximoPostEm', 'indiceAtual', 'filaGrupos', 'statusFila', 'logsFila'
 ], (data) => {
-  if (data.mensagem) mensagemEl.value = data.mensagem;
+  if (chrome.runtime.lastError) return addLog(chrome.runtime.lastError.message);
+  listarTextos(data.historicoTextos);
+  historicoPronto = true;
+  if (data.mensagem && !mensagemEl.value) mensagemEl.value = data.mensagem;
   if (data.delayMin) document.getElementById('delayMin').value = data.delayMin;
   if (data.delayMax) document.getElementById('delayMax').value = data.delayMax;
   if (data.imagemSalva) {
@@ -425,34 +296,58 @@ document.getElementById('btnRemoverImg').addEventListener('click', async () => {
 document.getElementById('btnConectarFB').addEventListener('click', async () => {
   const aba = await verificarAbaFacebook();
   if (aba) {
-    addLog('Facebook já está aberto e detectado. Clique em "Puxar meus grupos".');
+    await chrome.tabs.update(aba.id, { active: true });
   } else {
     chrome.tabs.create({ url: 'https://www.facebook.com/', active: true });
     addLog('Abrindo uma aba do Facebook para login...');
   }
 });
 
-document.getElementById('btnPuxarGrupos').addEventListener('click', async () => {
+let buscaId;
+chrome.runtime.onMessage.addListener(msg => {
+  if (buscando && msg.acao === 'PROGRESSO_GRUPOS' && msg.buscaId === buscaId) addLog(msg.progresso);
+});
+document.getElementById('btnPuxarGrupos').addEventListener('click', () => importarGrupos(false));
+document.getElementById('btnImportarAba').addEventListener('click', () => importarGrupos(true));
+
+async function importarGrupos(manual) {
   const btn = document.getElementById('btnPuxarGrupos');
   buscando = btn.disabled = true;
   btn.textContent = 'Buscando...';
 
-  const encontrados = await lerGruposDaAbaAberta();
-
-  if (encontrados && encontrados.length > 0) {
-    gruposCarregados = encontrados;
-    await chrome.storage.local.set({ gruposSalvos: gruposCarregados });
+  atualizarPainelFila();
+  buscaId = Date.now();
+  const anterior = gruposCarregados.length;
+  addLog(`v${chrome.runtime.getManifest().version} · Cache anterior: ${anterior}. ` +
+    (manual ? 'Lendo a lista aberta.' : 'Mantenha a aba de grupos visível durante a rolagem automática.'));
+  try {
+    const resposta = await chrome.runtime.sendMessage({ acao: 'BUSCAR_GRUPOS', manual, buscaId });
+    if (!resposta?.ok) throw new Error(resposta?.motivo || 'Busca interrompida.');
+    addLog(`Coleta nova: ${resposta.grupos.length}. ${resposta.motivo}`);
+    const aviso = resposta.confirmado === false ? 'O total do Facebook não foi reconhecido. A lista pode estar incompleta.'
+      : resposta.grupos.length < anterior ? 'A coleta tem menos grupos que a lista salva.' : '';
+    if (aviso && !confirm(`${aviso} Usar os ${resposta.grupos.length} grupos coletados no lugar dos ${anterior} anteriores?`)) {
+      throw new Error('Substituição cancelada.');
+    }
+    const selecoes = new Set(gruposCarregados.filter(g => g.selecionado).map(g => g.url.toLowerCase()));
+    const gruposSalvos = resposta.grupos.map(g => ({ ...g, selecionado: selecoes.has(g.url) }));
+    await chrome.storage.local.set({ gruposSalvos });
+    gruposCarregados = gruposSalvos;
+    document.getElementById('filtroGrupos').value = '';
     renderizarGrupos();
-    fbStatusEl.textContent = 'Facebook: conectado';
+    fbStatusEl.textContent = resposta.confirmado ? 'Facebook: total conferido' : 'Facebook: total não confirmado';
     fbStatusEl.className = 'badge ok';
-    addLog(`${encontrados.length} grupo(s) importado(s) direto na lista.`);
-  } else if (encontrados) {
-    addLog('Nenhum grupo encontrado. Abra facebook.com/groups/joins/ na sua aba do Facebook e clique novamente.');
+    addLog(gruposSalvos.length + ' grupo(s) importado(s).');
+  } catch (erro) {
+    fbStatusEl.textContent = 'Facebook: busca incompleta';
+    fbStatusEl.className = 'badge err';
+    addLog(erro.message + ` Cache mantido: ${anterior}. Role até o fim em facebook.com/groups/joins/ e clique em “Importar da aba aberta”.`);
+  } finally {
+    buscando = false;
+    btn.textContent = 'Puxar meus grupos';
+    atualizarPainelFila();
   }
-
-  buscando = btn.disabled = false;
-  btn.textContent = 'Puxar meus grupos';
-});
+}
 
 document.getElementById('filtroGrupos').addEventListener('input', (e) => {
   renderizarGrupos(e.target.value);

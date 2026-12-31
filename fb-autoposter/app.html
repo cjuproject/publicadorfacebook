@@ -218,6 +218,15 @@
           <span id="charCount">0 / 63.206</span>
         </div>
 
+        <button type="button" id="btnSalvarTexto" disabled>Salvar texto no histórico</button>
+        <details style="margin:12px 0 18px">
+          <summary style="cursor:pointer">Histórico de textos neste navegador</summary>
+          <label for="historicoTextos">Textos salvos</label>
+          <select id="historicoTextos" style="width:100%;padding:8px"></select>
+          <pre id="previaTexto" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;margin:12px 0;font:inherit"></pre>
+          <button type="button" id="btnUsarTexto" disabled>Usar texto</button>
+        </details>
+
         <label for="imagemInput">Imagem (opcional)</label>
         <div class="img-box">
           <input type="file" id="imagemInput" accept="image/png, image/jpeg, image/webp">
@@ -267,6 +276,7 @@
           <input type="text" id="filtroGrupos" placeholder="Filtrar grupos..." style="max-width: 220px;">
           <div style="display:flex; gap:6px;">
             <button id="btnPuxarGrupos" class="primary">Puxar meus grupos</button>
+            <button id="btnImportarAba" title="Leia a lista já carregada em facebook.com/groups/joins/">Importar da aba aberta</button>
             <button id="btnMarcarTodos">Marcar todos</button>
             <button id="btnLimparSel">Limpar</button>
           </div>

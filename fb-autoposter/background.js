@@ -1,12 +1,13 @@
 const ALARME_FILA = 'fb_autoposter_turno';
-let abaTrabalhoId = null;
+const JOINS = 'https://www.facebook.com/groups/joins/';
+const reservados = new Set('feed discover joins notifications create category categories search media files members invites requests suggestions admin manage yourgroups'.split(' '));
 
 function normalizarUrlGrupo(url) {
   try {
     const u = new URL(url);
     if (u.origin !== 'https://www.facebook.com') return '';
     const m = u.pathname.match(/^\/groups\/([a-z0-9._-]+)\/?$/i);
-    if (m && m[1]) {
+    if (m && !reservados.has(m[1].toLowerCase())) {
       return `https://www.facebook.com/groups/${m[1].toLowerCase()}/`;
     }
   } catch {
@@ -36,24 +37,6 @@ async function appendLog(texto) {
   await chrome.storage.local.set({ logsFila: logs });
 }
 
-async function obterOuCriarAbaTrabalho(url) {
-  if (abaTrabalhoId !== null) {
-    try {
-      const tab = await chrome.tabs.get(abaTrabalhoId);
-      if (tab?.id) {
-        await chrome.tabs.update(tab.id, { url, active: false });
-        return tab.id;
-      }
-    } catch (_) {
-      abaTrabalhoId = null;
-    }
-  }
-
-  const tab = await chrome.tabs.create({ url, active: false });
-  abaTrabalhoId = tab.id;
-  return tab.id;
-}
-
 function esperarCarregamento(tabId, timeoutMs = 20000) {
   return new Promise((resolve) => {
     const terminar = ok => {
@@ -73,16 +56,119 @@ function esperarCarregamento(tabId, timeoutMs = 20000) {
   });
 }
 
+// Executada no contexto isolado da aba temporária.
+function lerPaginaGrupos(repetirFim, manual) {
+  if (location.origin !== 'https://www.facebook.com' || !/^\/groups\/joins\/?$/.test(location.pathname)
+      || document.querySelector('input[type="password"]')) return null;
+  const raiz = document.querySelector('main, [role="main"]') || document;
+  const links = [];
+  const paineis = new Set([document.scrollingElement]);
+  const visitados = new Set();
+  for (const a of raiz.querySelectorAll('a[href*="/groups/"]')) {
+    if (a.closest('nav, [role="navigation"], [role="dialog"]')) continue;
+    const nome = a.innerText?.trim().split('\n')[0] || a.getAttribute('aria-label')?.trim();
+    if (nome) links.push({ nome, url: a.href });
+    // O painel rolável pode ser um descendente de main, envolvendo apenas a lista.
+    for (let p = a.parentElement; p && !visitados.has(p); p = p.parentElement) {
+      visitados.add(p);
+      if (p.clientHeight && p.scrollHeight > p.clientHeight &&
+          /auto|scroll|overlay/.test(getComputedStyle(p).overflowY)) paineis.add(p);
+    }
+  }
+  let fim = true;
+  const alturas = [];
+  for (const p of paineis) {
+    const max = Math.max(0, p.scrollHeight - p.clientHeight);
+    alturas.push(max);
+    if (manual) continue;
+    const passo = Math.max(1, Math.floor(p.clientHeight * 0.75));
+    if (p.scrollTop < max - 1) {
+      fim = false;
+      p.scrollTop = Math.min(max, p.scrollTop + passo);
+    } else if (repetirFim && max) {
+      // Recruza o ponto de paginação em duas leituras separadas.
+      p.scrollTop = Math.max(0, max - passo);
+    }
+  }
+  let total = 0;
+  for (const h of raiz.querySelectorAll('h1, h2, h3, h4, [role="heading"]')) {
+    const m = h.innerText?.trim().replace(/\s+/g, ' ').match(/^(?:(?:todos os )?grupos (?:dos quais|que) voc[eê] participa|seus grupos|(?:all )?groups you(?:'|’)ve joined|your groups)\s*\((\d+)\)$/i);
+    if (m) total = Number(m[1]);
+  }
+  return { links, altura: alturas.join(','), fim, total, oculta: document.hidden,
+    carregando: Boolean(raiz.querySelector('[aria-busy="true"], [role="progressbar"]')) };
+}
+
+async function buscarGrupos(windowId, manual, buscaId) {
+  const abaLista = manual
+    ? (await chrome.tabs.query({ windowId, url: 'https://www.facebook.com/groups/joins*' }))
+        .find(t => /^\/groups\/joins\/?$/.test(new URL(t.url).pathname))
+    : await chrome.tabs.create({ windowId, url: JOINS, active: true });
+  if (!abaLista) throw new Error('Abra facebook.com/groups/joins/ e role até o fim antes de importar.');
+  const { id } = abaLista;
+  const grupos = new Map();
+  let esperado = 0;
+  let sucesso = false;
+  try {
+    if (!await esperarCarregamento(id, 25000)) throw new Error('A lista demorou para abrir ou a aba foi fechada.');
+    let anterior = '';
+    let estavel = 0;
+    let ultimoProgresso = '';
+    const prazo = Date.now() + 240000;
+    for (let i = 0; Date.now() < prazo; i++) {
+      const repetirFim = [6, 14, 24, 36].includes(estavel);
+      const [res] = await chrome.scripting.executeScript({
+        target: { tabId: id }, func: lerPaginaGrupos, args: [repetirFim, manual]
+      });
+      if (!res?.result) throw new Error('Verifique o login no Facebook e tente novamente.');
+      const { links, altura, carregando, fim, total, oculta } = res.result;
+      esperado = Math.max(esperado, total);
+      for (const link of links) {
+        const url = normalizarUrlGrupo(link.url);
+        if (url && !grupos.has(url)) grupos.set(url, { url, nome: link.nome });
+      }
+      const estado = altura + '/' + grupos.size;
+      if (carregando || estado !== anterior) estavel = 0;
+      else if (fim) estavel++;
+      const progresso = `${grupos.size} de ${esperado || 'total desconhecido'} · ${oculta ? 'aba oculta' : 'aba visível'} · ${carregando ? 'carregando' : fim ? 'fim visível' : 'rolando'}`;
+      if (buscaId && progresso !== ultimoProgresso) {
+        ultimoProgresso = progresso;
+        await chrome.runtime.sendMessage({ acao: 'PROGRESSO_GRUPOS', buscaId, progresso }).catch(() => {});
+      }
+      if (oculta && !manual) estavel = 0;
+      if (grupos.size && (esperado ? grupos.size === esperado : fim && estavel >= 22)) {
+        sucesso = true;
+        return { ok: true, confirmado: Boolean(esperado), grupos: [...grupos.values()], motivo: esperado
+          ? `Total do Facebook atingido (${esperado}).`
+          : 'Fim estável sem total confirmado. Confira a lista.' };
+      }
+      if (estavel >= 48 && grupos.size !== esperado) {
+        throw new Error('Paginação parou antes de confirmar o total.');
+      }
+      if (!grupos.size && i >= 39) throw new Error('Nenhum grupo identificado. Confira a sessão do Facebook.');
+      anterior = estado;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    throw new Error('Tempo de coleta esgotado.');
+  } catch (erro) {
+    throw new Error(`${erro.message} Carregados ${grupos.size} de ${esperado || 'total desconhecido'} grupos.`);
+  } finally {
+    const aba = await chrome.tabs.get(id).catch(() => null);
+    // Em caso de falha a lista fica disponível para concluir a rolagem manualmente.
+    if (!manual && sucesso && aba && !aba.pendingUrl && /^https:\/\/www\.facebook\.com\/groups\/joins\/?([?#]|$)/.test(aba.url)) {
+      await chrome.tabs.remove(id).catch(() => {});
+    }
+  }
+}
+
 async function publicar(idTurno, destino) {
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-  const cliqueReal = (el) => {
-    if (!el) return;
+  const prepararClique = (el) => {
     el.scrollIntoView({ block: 'center', behavior: 'instant' });
     const opts = { bubbles: true, cancelable: true, view: window };
     el.dispatchEvent(new PointerEvent('pointerdown', opts));
     el.dispatchEvent(new MouseEvent('mousedown', opts));
     el.dispatchEvent(new MouseEvent('mouseup', opts));
-    el.click();
   };
   const esperar = async (fn, timeout = 15000) => {
     const ini = Date.now();
@@ -102,21 +188,16 @@ async function publicar(idTurno, destino) {
     return new File([u8arr], filename, { type: mimeType });
   };
   const acharBotaoPostar = () => {
-    const escopos = [dialog];
     const rotulos = ['postar', 'publicar', 'post', 'publish'];
-    for (const escopo of escopos) {
-      const btns = Array.from(escopo.querySelectorAll('div[role="button"], button'));
-      const alvo = btns.find(el => {
-        const rect = el.getBoundingClientRect();
-        if (!rect.width || !rect.height || !visivel(el)) return false;
-        const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
-        const txt = (el.innerText || '').trim().toLowerCase();
-        const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled === true;
-        return !disabled && (rotulos.includes(aria) || rotulos.includes(txt));
-      });
-      if (alvo) return alvo;
-    }
-    return null;
+    const candidatos = Array.from(dialog.querySelectorAll('[role="button"], button')).filter(el => {
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height || !visivel(el)) return false;
+      const aria = (el.getAttribute('aria-label') || '').trim();
+      return rotulos.includes((aria || el.innerText || '').trim().toLowerCase());
+    });
+    if (candidatos.length !== 1) return null;
+    const [alvo] = candidatos;
+    return alvo.disabled || alvo.closest('[aria-disabled="true"], [inert]') ? null : alvo;
   };
 
   const cfg = await chrome.storage.local.get(['mensagem','imagemSalva','filaAtiva','execucao']);
@@ -147,12 +228,20 @@ async function publicar(idTurno, destino) {
   if (!destinoCorreto() || !fila.filaAtiva || fila.execucao !== idTurno) {
     return { motivo: 'Destino alterado ou fila interrompida antes de abrir o editor.' };
   }
-  cliqueReal(abrir);
+  prepararClique(abrir);
+  abrir.click();
   const dialog = await esperar(() => janelas().find(el =>
     !janelasAnteriores.has(el) && el.querySelector('[contenteditable="true"]')), 15000);
   if (!dialog) return { motivo: 'Clique em “Escreva algo…” sem abertura do editor.' };
 
-  const previa = () => dialog.querySelector('img[src^="blob:"], [aria-label*="Remover foto"], [aria-label*="Remove photo"], [aria-label*="Remover imagem"], [aria-label*="Remove image"]');
+  // Ao finalizar o upload, o Facebook troca a URL blob por uma imagem remota.
+  // "Remover anexo" sozinho também pode pertencer a um cartão de link.
+  const previa = () => {
+    if (dialog.querySelector('img[src^="blob:"], [aria-label*="Remover foto" i], [aria-label*="Remove photo" i], [aria-label*="Remover imagem" i], [aria-label*="Remove image" i]')) return true;
+    const remover = dialog.querySelector('[aria-label="Remover anexo" i], [aria-label="Remove attachment" i]');
+    const editar = dialog.querySelector('[aria-label^="Editar foto" i], [aria-label^="Edit photo" i]');
+    return Boolean(remover && editar && visivel(remover) && visivel(editar));
+  };
   if (previa()) return { motivo: 'Imagem preexistente' };
   if (cfg.imagemSalva?.dataUrl) {
     const input = await esperar(() => dialog.querySelector('input[type="file"]'), 6000);
@@ -165,13 +254,52 @@ async function publicar(idTurno, destino) {
     if (!await esperar(previa, 12000)) return { motivo: 'Sem prévia da imagem' };
   }
 
-  const editorAtual = () => dialog.querySelector('[contenteditable="true"]');
-  const normalizar = texto => texto.normalize('NFC').replace(/\u200b/g, '').replace(/\s+/g, ' ').trim();
+  const editorAtual = () => dialog.querySelector('[contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"][role="textbox"]')
+    || dialog.querySelector('[contenteditable="true"]');
+  const normalizar = texto => (texto || '').normalize('NFC').replace(/[\u200b\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  const esperado = normalizar(cfg.mensagem);
+  let insercao = 'sem texto';
+  // Só reconstitui separadores estruturais. Spans e links continuam na mesma linha.
+  const lerBlocos = no => {
+    if (no.nodeType === 3) return no.nodeValue;
+    if (no.nodeType !== 1) return '';
+    if (no.tagName === 'BR') return '\n';
+    const estilo = getComputedStyle(no);
+    if (no.hidden || estilo.display === 'none' || estilo.visibility === 'hidden') return '';
+    if (no.matches('[aria-hidden="true"][contenteditable="false"]') &&
+        estilo.position === 'absolute' && no.getBoundingClientRect().right < 0) return '';
+    const conteudo = Array.from(no.childNodes, lerBlocos).join('');
+    return no.matches('p, div, li') ? '\n' + conteudo + '\n' : conteudo;
+  };
+  const conferirTexto = campo => {
+    const lido = normalizar(campo.innerText);
+    if (lido === esperado) return '';
+    const blocos = campo.childNodes ? normalizar(lerBlocos(campo)) : lido;
+    if (esperado && blocos === esperado) return '';
+    const tipo = !lido ? 'campo vazio' : lido.replace(/ /g, '') === esperado.replace(/ /g, '')
+      ? 'separadores divergentes' : 'conteúdo divergente';
+    return `Texto do editor difere da mensagem (${insercao}, ${tipo}, esperado ${esperado.length}, visível ${lido.length}, blocos ${blocos.length}). Nenhum clique.`;
+  };
   const editor = await esperar(editorAtual, 8000);
   if (!editor || normalizar(editor.innerText)) return { motivo: 'Editor ausente ou ocupado' };
   if (cfg.mensagem) {
     editor.focus();
-    document.execCommand('insertText', false, cfg.mensagem);
+    // O Lexical pode concatenar parágrafos quando insertText recebe várias linhas.
+    // Entregue texto simples ao manipulador do editor sem acessar o clipboard do sistema.
+    let tratado = false;
+    if (/[\r\n]/.test(cfg.mensagem) && typeof ClipboardEvent === 'function' && typeof DataTransfer === 'function') {
+      const dados = new DataTransfer();
+      insercao = 'colagem';
+      dados.setData('text/plain', cfg.mensagem);
+      tratado = !editor.dispatchEvent(new ClipboardEvent('paste', {
+        bubbles: true, cancelable: true, clipboardData: dados
+      }));
+    }
+    if (!tratado && editor.isConnected && editorAtual() === editor && !normalizar(editor.innerText)) {
+      if (document.activeElement && document.activeElement !== editor) return { motivo: 'Editor perdeu o foco antes da inserção' };
+      insercao = 'inserção direta';
+      document.execCommand('insertText', false, cfg.mensagem);
+    }
   }
 
   // O editor pode recriar os elementos ao formatar links ou concluir o upload.
@@ -180,9 +308,10 @@ async function publicar(idTurno, destino) {
     if (!dialog.isConnected || !visivel(dialog)) return 'Janela de publicação fechada';
     const campo = editorAtual();
     if (!campo || !campo.isConnected) return 'Editor indisponível após preencher';
-    if (normalizar(campo.innerText) !== normalizar(cfg.mensagem)) return 'Texto do editor difere da mensagem';
+    const erroTexto = conferirTexto(campo);
+    if (erroTexto) return erroTexto;
     if (Boolean(cfg.imagemSalva) !== Boolean(previa())) return 'Anexo divergente após processamento';
-    if (!acharBotaoPostar()) return 'Botão Postar indisponível ou desativado';
+    if (!acharBotaoPostar()) return 'Botão Postar ausente, ambíguo ou desativado';
     return '';
   };
   let motivo;
@@ -205,8 +334,13 @@ async function publicar(idTurno, destino) {
   if (!btn?.isConnected) return { motivo: 'Botão Postar removido antes do clique' };
 
   const avisos = () => Array.from(document.querySelectorAll('[role="alert"], [role="status"]'),
-    el => el.innerText.trim().toLowerCase());
+    el => (el.innerText || '').trim().toLowerCase());
   const anteriores = new Set(avisos());
+  prepararClique(btn);
+  const ultimaFila = await chrome.storage.local.get(['filaAtiva','execucao']);
+  if (!ultimaFila.filaAtiva || ultimaFila.execucao !== idTurno) return { motivo: 'Cancelada' };
+  motivo = validar();
+  if (motivo || acharBotaoPostar() !== btn) return { motivo: motivo || 'Botão Postar mudou antes do clique' };
   btn.click();
   const estado = await esperar(() => {
     for (const aviso of avisos()) {
@@ -215,7 +349,7 @@ async function publicar(idTurno, destino) {
       if (/^(sua publicação foi publicada|your post was published|your post has been published)[.!]?$/.test(aviso)) return 'publicada';
     }
   }, 10000);
-  return { estado: estado || 'indeterminada' };
+  return estado ? { estado } : { estado: 'indeterminada', motivo: 'Um clique realizado sem confirmação. Confira o grupo antes de repetir.' };
 }
 
 chrome.action.onClicked.addListener(async () => {
@@ -278,8 +412,16 @@ function solicitarTurno() {
 
 async function executar(execucao, destino) {
   let resultado = { estado: 'falha' };
+  let tabId, documento, urlInicial, janela;
+  let navegou = false, observando = false;
+  const observar = (id, info) => {
+    if (id === tabId && (info.url || info.status === 'loading' || info.pinned)) navegou = true;
+  };
   try {
-    const tabId = await obterOuCriarAbaTrabalho(destino);
+    // Cada tentativa possui sua própria aba. Nunca reutilizar uma aba deixada para conferência.
+    const criada = await chrome.tabs.create({ url: destino, active: false });
+    tabId = criada.id;
+    janela = criada.windowId;
     if (!await esperarCarregamento(tabId)) {
       const tab = await chrome.tabs.get(tabId);
       if (tab.pendingUrl || normalizarUrlGrupo(tab.url) !== destino) {
@@ -287,23 +429,57 @@ async function executar(execucao, destino) {
       }
       // O editor pode estar pronto mesmo com recursos da página ainda carregando.
     }
+    chrome.tabs.onUpdated.addListener(observar);
+    observando = true;
+    const inicial = await chrome.tabs.get(tabId);
+    urlInicial = inicial.url;
+    if (inicial.pendingUrl || normalizarUrlGrupo(urlInicial) !== destino) throw new Error('Destino alterado antes da publicação');
     resultado = { estado: 'indeterminada' };
     const [inj] = await chrome.scripting.executeScript({
       target: { tabId }, func: publicar, args: [execucao, destino]
     });
     if (inj?.result) resultado = { estado: 'falha', ...inj.result };
+    documento = inj?.documentId;
   } catch (erro) {
     resultado.motivo = erro.message;
   }
-  await serializar(async () => {
-    const d = await local.get(['filaAtiva','execucao','resultados','filaGrupos','indiceAtual','delayMin','delayMax']);
-    if (!d.filaAtiva || d.execucao !== execucao) return;
+  try {
+    const confirmado = await serializar(async () => {
+      const d = await local.get(['filaAtiva','execucao','resultados','filaGrupos','indiceAtual','delayMin','delayMax']);
+      if (!d.filaAtiva || d.execucao !== execucao || d.filaGrupos[d.indiceAtual] !== destino) return false;
+      try {
+        await finalizar(d, destino, resultado);
+        return resultado.estado === 'publicada';
+      } catch (erro) {
+        await parar('Fila interrompida. Confira o último envio. ' + erro.message);
+        return false;
+      }
+    });
+    // O resultado e o próximo turno já estão salvos. Nunca repetir um envio por erro de limpeza.
     try {
-      await finalizar(d, destino, resultado);
-    } catch (erro) {
-      await parar('Fila interrompida. Confira o último envio. ' + erro.message);
+      if (!confirmado || !documento || navegou) return;
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      if (navegou) return;
+      const [atual] = await chrome.scripting.executeScript({
+        target: { tabId, documentIds: [documento] }, func: () => location.href
+      });
+      const fila = await local.get(['execucao', 'statusFila','filaAtiva']);
+      if (fila.execucao !== execucao || (!fila.filaAtiva && fila.statusFila !== 'Finalizada')) return;
+      const aba = await chrome.tabs.get(tabId);
+      if (navegou || aba.pinned || aba.pendingUrl || aba.status !== 'complete' ||
+          aba.windowId !== janela || aba.url !== urlInicial || atual?.result !== urlInicial ||
+          atual.documentId !== documento || atual.frameId !== 0) return;
+      await chrome.tabs.remove(tabId);
+    } catch {
+      await serializar(async () => {
+        if ((await local.get('execucao')).execucao === execucao) {
+          await appendLog('Publicação confirmada. Não foi possível fechar a aba automaticamente. Sem reenvio.');
+        }
+      }).catch(() => {});
     }
-  });
+  } finally {
+    if (observando) chrome.tabs.onUpdated.removeListener(observar);
+  }
 }
 
 async function finalizar(d, destino, resultado) {
@@ -330,6 +506,10 @@ chrome.alarms.onAlarm.addListener(alarm => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, responder) => {
+  if (msg?.acao === 'BUSCAR_GRUPOS') {
+    buscarGrupos(sender.tab?.windowId, Boolean(msg.manual), msg.buscaId).then(responder, erro => responder({ ok: false, motivo: erro.message }));
+    return true;
+  }
   if (!['INICIAR_FILA','PARAR_FILA','ALTERAR_IMAGEM'].includes(msg?.acao)) return;
   serializar(async () => {
     if (msg.acao === 'ALTERAR_IMAGEM') {
