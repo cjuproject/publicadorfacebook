@@ -4,14 +4,15 @@ let abaTrabalhoId = null;
 function normalizarUrlGrupo(url) {
   try {
     const u = new URL(url);
-    const m = u.pathname.match(/\/groups\/([^/]+)/i);
+    if (u.origin !== 'https://www.facebook.com') return '';
+    const m = u.pathname.match(/^\/groups\/([a-z0-9._-]+)\/?$/i);
     if (m && m[1]) {
       return `https://www.facebook.com/groups/${m[1].toLowerCase()}/`;
     }
-    return `${u.origin}${u.pathname}`.replace(/\/+$/, '/');
-  } catch (_) {
-    return String(url || '').trim();
+  } catch {
+    return '';
   }
+  return '';
 }
 
 function deduplicarFilaSemRepetirSequencia(lista) {
@@ -23,11 +24,6 @@ function deduplicarFilaSemRepetirSequencia(lista) {
     if (!norm || vistos.has(norm)) continue;
     vistos.add(norm);
     unicos.push(norm);
-  }
-
-  if (unicos.length > 1 && unicos[0] === unicos[unicos.length - 1]) {
-    const ultimo = unicos.pop();
-    unicos.splice(1, 0, ultimo);
   }
 
   return unicos;
@@ -60,300 +56,166 @@ async function obterOuCriarAbaTrabalho(url) {
 
 function esperarCarregamento(tabId, timeoutMs = 20000) {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
+    const terminar = ok => {
+      clearTimeout(timer);
       chrome.tabs.onUpdated.removeListener(onUpdated);
-      resolve(false);
-    }, timeoutMs);
-
+      resolve(ok);
+    };
     function onUpdated(id, info) {
-      if (id === tabId && info.status === 'complete') {
-        clearTimeout(timer);
-        chrome.tabs.onUpdated.removeListener(onUpdated);
-        setTimeout(() => resolve(true), 2500);
-      }
+      if (id === tabId && info.status === 'complete') terminar(true);
     }
+    const timer = setTimeout(() => terminar(false), timeoutMs);
     chrome.tabs.onUpdated.addListener(onUpdated);
+    // A navegação pode ter terminado antes do registro do listener.
+    chrome.tabs.get(tabId).then(tab => {
+      if (tab.status === 'complete' && !tab.pendingUrl) terminar(true);
+    }, () => terminar(false));
   });
 }
 
-function escolherProximoIndiceValido(fila, indiceSugerido, ultimoGrupoPostado, gruposPostados) {
-  if (!Array.isArray(fila) || fila.length <= 1) return -1;
-
-  const postadosSet = new Set(gruposPostados || []);
-  const ultimoNorm = normalizarUrlGrupo(ultimoGrupoPostado);
-
-  if (indiceSugerido >= 0 && indiceSugerido < fila.length) {
-    const cand = normalizarUrlGrupo(fila[indiceSugerido]);
-    if (cand !== ultimoNorm && !postadosSet.has(cand)) {
-      return indiceSugerido;
+async function publicar(idTurno, destino) {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const cliqueReal = (el) => {
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const opts = { bubbles: true, cancelable: true, view: window };
+    el.dispatchEvent(new PointerEvent('pointerdown', opts));
+    el.dispatchEvent(new MouseEvent('mousedown', opts));
+    el.dispatchEvent(new MouseEvent('mouseup', opts));
+    el.click();
+  };
+  const esperar = async (fn, timeout = 15000) => {
+    const ini = Date.now();
+    while (Date.now() - ini < timeout) {
+      const v = fn();
+      if (v) return v;
+      await sleep(500);
     }
-  }
-
-  for (let offset = 0; offset < fila.length; offset++) {
-    const i = (indiceSugerido + offset) % fila.length;
-    const cand = normalizarUrlGrupo(fila[i]);
-    if (cand !== ultimoNorm && !postadosSet.has(cand)) {
-      return i;
-    }
-  }
-
-  return -1;
-}
-
-async function executarTurnoFila() {
-  const data = await chrome.storage.local.get([
-    'filaAtiva', 'filaGrupos', 'indiceAtual', 'delayMin', 'delayMax',
-    'executandoTurno', 'ultimoGrupoPostado', 'gruposPostados'
-  ]);
-
-  if (!data.filaAtiva || !Array.isArray(data.filaGrupos) || data.executandoTurno) {
-    return;
-  }
-
-  const fila = deduplicarFilaSemRepetirSequencia(data.filaGrupos);
-  if (fila.length <= 1) {
-    await chrome.storage.local.set({
-      filaAtiva: false,
-      executandoTurno: false,
-      proximoPostEm: 0,
-      statusFila: 'Parada'
-    });
-    await appendLog('Selecione pelo menos 2 grupos diferentes para iniciar a fila.');
-    return;
-  }
-
-  let idx = data.indiceAtual || 0;
-  const ultimoNorm = normalizarUrlGrupo(data.ultimoGrupoPostado);
-  if (idx < fila.length && normalizarUrlGrupo(fila[idx]) === ultimoNorm) {
-    const alternativo = escolherProximoIndiceValido(fila, idx + 1, ultimoNorm, data.gruposPostados);
-    if (alternativo === -1) {
-      await chrome.storage.local.set({
-        filaAtiva: false,
-        executandoTurno: false,
-        proximoPostEm: 0,
-        statusFila: 'Concluída'
+    return null;
+  };
+  const dataURLtoFile = (dataurl, filename, mimeType) => {
+    const arr = dataurl.split(',');
+    const bstr = atob(arr[1]);
+    let n = bstr.length;
+    const u8arr = new Uint8Array(n);
+    while (n--) u8arr[n] = bstr.charCodeAt(n);
+    return new File([u8arr], filename, { type: mimeType });
+  };
+  const acharBotaoPostar = () => {
+    const escopos = [dialog];
+    const rotulos = ['postar', 'publicar', 'post', 'publish'];
+    for (const escopo of escopos) {
+      const btns = Array.from(escopo.querySelectorAll('div[role="button"], button'));
+      const alvo = btns.find(el => {
+        const rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height || !visivel(el)) return false;
+        const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+        const txt = (el.innerText || '').trim().toLowerCase();
+        const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled === true;
+        return !disabled && (rotulos.includes(aria) || rotulos.includes(txt));
       });
-      await appendLog('Fila encerrada: todos os grupos já foram usados sem repetir em sequência.');
-      return;
+      if (alvo) return alvo;
     }
-    idx = alternativo;
+    return null;
+  };
+
+  const cfg = await chrome.storage.local.get(['mensagem','imagemSalva','filaAtiva','execucao']);
+  const destinoCorreto = () => location.origin === 'https://www.facebook.com' &&
+    location.pathname.toLowerCase().replace(/\/?$/, '/') === new URL(destino).pathname;
+  if (!destinoCorreto() || !cfg.filaAtiva || cfg.execucao !== idTurno) {
+    return { motivo: 'Destino ou execução mudou' };
+  }
+  const visivel = el => el.getClientRects().length > 0 &&
+    !el.closest('[hidden], [aria-hidden="true"]') && getComputedStyle(el).visibility !== 'hidden';
+  const janelas = () => Array.from(document.querySelectorAll('[role="dialog"]')).filter(visivel);
+  const janelasAnteriores = new Set(janelas());
+  if ([...janelasAnteriores].some(el => el.matches('[aria-modal="true"]') ||
+      el.querySelector('[contenteditable="true"]'))) {
+    return { motivo: 'Feche o editor ou a janela modal aberta no grupo.' };
+  }
+  const abrir = await esperar(() => {
+    const candidatos = document.querySelectorAll('[role="button"], button, span');
+    for (const el of candidatos) {
+      const rotulo = (el.getAttribute('aria-label') || el.innerText || '').trim();
+      if (!/^(escreva algo|write something|crie uma publicação|create a post)[.…! ]*$/i.test(rotulo)) continue;
+      const botao = el.closest('[role="button"], button') || el;
+      if (!botao.closest('[role="dialog"]') && visivel(botao)) return botao;
+    }
+  }, 20000);
+  if (!abrir) return { motivo: 'Campo “Escreva algo…” não encontrado no grupo.' };
+  const fila = await chrome.storage.local.get(['filaAtiva','execucao']);
+  if (!destinoCorreto() || !fila.filaAtiva || fila.execucao !== idTurno) {
+    return { motivo: 'Destino alterado ou fila interrompida antes de abrir o editor.' };
+  }
+  cliqueReal(abrir);
+  const dialog = await esperar(() => janelas().find(el =>
+    !janelasAnteriores.has(el) && el.querySelector('[contenteditable="true"]')), 15000);
+  if (!dialog) return { motivo: 'Clique em “Escreva algo…” sem abertura do editor.' };
+
+  const previa = () => dialog.querySelector('img[src^="blob:"], [aria-label*="Remover foto"], [aria-label*="Remove photo"], [aria-label*="Remover imagem"], [aria-label*="Remove image"]');
+  if (previa()) return { motivo: 'Imagem preexistente' };
+  if (cfg.imagemSalva?.dataUrl) {
+    const input = await esperar(() => dialog.querySelector('input[type="file"]'), 6000);
+    if (!input || input.files.length) return { motivo: 'Anexo indisponível' };
+    const {dataUrl, name, type} = cfg.imagemSalva;
+    const dt = new DataTransfer();
+    dt.items.add(dataURLtoFile(dataUrl, name, type));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    if (!await esperar(previa, 12000)) return { motivo: 'Sem prévia da imagem' };
   }
 
-  if (idx >= fila.length) {
-    await chrome.storage.local.set({
-      filaAtiva: false,
-      executandoTurno: false,
-      proximoPostEm: 0,
-      statusFila: 'Concluída'
-    });
-    await appendLog('Fila finalizada.');
-    return;
+  const editorAtual = () => dialog.querySelector('[contenteditable="true"]');
+  const normalizar = texto => texto.normalize('NFC').replace(/\u200b/g, '').replace(/\s+/g, ' ').trim();
+  const editor = await esperar(editorAtual, 8000);
+  if (!editor || normalizar(editor.innerText)) return { motivo: 'Editor ausente ou ocupado' };
+  if (cfg.mensagem) {
+    editor.focus();
+    document.execCommand('insertText', false, cfg.mensagem);
   }
 
-  await chrome.storage.local.set({
-    filaGrupos: fila,
-    indiceAtual: idx,
-    executandoTurno: true,
-    proximoPostEm: 0,
-    statusFila: `Postando ${idx + 1}/${fila.length}`
-  });
+  // O editor pode recriar os elementos ao formatar links ou concluir o upload.
+  const validar = () => {
+    if (!destinoCorreto()) return 'Grupo alterado antes da postagem';
+    if (!dialog.isConnected || !visivel(dialog)) return 'Janela de publicação fechada';
+    const campo = editorAtual();
+    if (!campo || !campo.isConnected) return 'Editor indisponível após preencher';
+    if (normalizar(campo.innerText) !== normalizar(cfg.mensagem)) return 'Texto do editor difere da mensagem';
+    if (Boolean(cfg.imagemSalva) !== Boolean(previa())) return 'Anexo divergente após processamento';
+    if (!acharBotaoPostar()) return 'Botão Postar indisponível ou desativado';
+    return '';
+  };
+  let motivo;
+  let prontoDesde = 0;
+  const pronto = await esperar(() => {
+    motivo = validar();
+    if (motivo) {
+      prontoDesde = 0;
+      return false;
+    }
+    prontoDesde ||= Date.now();
+    return Date.now() - prontoDesde >= 1000;
+  }, 25000);
+  const atual = await chrome.storage.local.get(['filaAtiva','execucao']);
+  if (!atual.filaAtiva || atual.execucao !== idTurno) return { motivo: 'Cancelada' };
+  if (!pronto) return { motivo: motivo || 'Editor ainda em processamento' };
+  motivo = validar();
+  if (motivo) return { motivo };
+  const btn = acharBotaoPostar();
+  if (!btn?.isConnected) return { motivo: 'Botão Postar removido antes do clique' };
 
-  const grupoUrl = fila[idx];
-  const grupoNorm = normalizarUrlGrupo(grupoUrl);
-  const turnoId = `${Date.now()}_${idx}`;
-  await appendLog(`Abrindo grupo ${idx + 1}/${fila.length}: ${grupoUrl}`);
-
-  const tabId = await obterOuCriarAbaTrabalho(grupoUrl);
-  await esperarCarregamento(tabId);
-
-  let resultado = { ok: false, motivo: 'sem resposta' };
-  try {
-    const [inj] = await chrome.scripting.executeScript({
-      target: { tabId },
-      args: [turnoId],
-      func: async (idTurno) => {
-        if (window.__fbAutoPosterTurno === idTurno) {
-          return { ok: false, motivo: 'turno duplicado ignorado' };
-        }
-        window.__fbAutoPosterTurno = idTurno;
-        window.__fbImagemAnexadaTurno = false;
-
-        const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-        const cliqueReal = (el) => {
-          if (!el) return;
-          el.scrollIntoView({ block: 'center', behavior: 'instant' });
-          const opts = { bubbles: true, cancelable: true, view: window };
-          el.dispatchEvent(new PointerEvent('pointerdown', opts));
-          el.dispatchEvent(new MouseEvent('mousedown', opts));
-          el.dispatchEvent(new MouseEvent('mouseup', opts));
-          el.click();
-        };
-        const esperar = async (fn, timeout = 15000) => {
-          const ini = Date.now();
-          while (Date.now() - ini < timeout) {
-            const v = fn();
-            if (v) return v;
-            await sleep(500);
-          }
-          return null;
-        };
-        const dataURLtoFile = (dataurl, filename, mimeType) => {
-          const arr = dataurl.split(',');
-          const bstr = atob(arr[1]);
-          let n = bstr.length;
-          const u8arr = new Uint8Array(n);
-          while (n--) u8arr[n] = bstr.charCodeAt(n);
-          return new File([u8arr], filename, { type: mimeType });
-        };
-        const acharBotaoPostar = () => {
-          const escopos = [
-            document.querySelector('div[role="dialog"]'),
-            document.querySelector('form[method="POST"]'),
-            document
-          ].filter(Boolean);
-          const rotulos = ['postar', 'publicar', 'post', 'publish'];
-          for (const escopo of escopos) {
-            const btns = Array.from(escopo.querySelectorAll('div[role="button"], button'));
-            const alvo = btns.find(el => {
-              const rect = el.getBoundingClientRect();
-              if (rect.width < 40 || rect.height < 24) return false;
-              const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
-              const txt = (el.innerText || '').trim().toLowerCase();
-              const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled === true;
-              return !disabled && (rotulos.includes(aria) || rotulos.includes(txt));
-            });
-            if (alvo) return alvo;
-          }
-          return null;
-        };
-
-        const cfg = await chrome.storage.local.get(['mensagem', 'imagemSalva']);
-        const abrir = await esperar(() => {
-          const els = Array.from(document.querySelectorAll('span, div[role="button"]'));
-          return els.find(el => {
-            const t = (el.innerText || '').toLowerCase();
-            return t.includes('escreva algo') || t.includes('write something') || t.includes('crie uma publicação');
-          });
-        }, 15000);
-        if (!abrir) return { ok: false, motivo: 'composer não encontrado' };
-
-        cliqueReal(abrir);
-        const dialog = await esperar(() => document.querySelector('div[role="dialog"]'), 10000);
-        if (!dialog) return { ok: false, motivo: 'modal não abriu' };
-
-        if (cfg.imagemSalva?.dataUrl) {
-          const jaTemImagem =
-            dialog.querySelector('img[src^="blob:"]') ||
-            dialog.querySelector('[aria-label*="Remover foto"], [aria-label*="Remove photo"]');
-
-          if (!jaTemImagem && !window.__fbImagemAnexadaTurno) {
-            const fileInput = await esperar(() => dialog.querySelector('input[type="file"]'), 6000);
-            if (fileInput && !fileInput.dataset.fbAnexado) {
-              fileInput.dataset.fbAnexado = '1';
-              window.__fbImagemAnexadaTurno = true;
-
-              const file = dataURLtoFile(
-                cfg.imagemSalva.dataUrl,
-                cfg.imagemSalva.name,
-                cfg.imagemSalva.type
-              );
-              const dt = new DataTransfer();
-              dt.items.add(file);
-              fileInput.files = dt.files;
-              fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-              await sleep(4500);
-            }
-          }
-        }
-
-        if (cfg.mensagem) {
-          const editor = await esperar(() => dialog.querySelector('div[contenteditable="true"]'), 8000);
-          if (editor) {
-            cliqueReal(editor);
-            editor.focus();
-            if (!(editor.innerText || '').trim()) {
-              document.execCommand('insertText', false, cfg.mensagem);
-              editor.dispatchEvent(new InputEvent('input', { bubbles: true, data: cfg.mensagem }));
-            }
-            await sleep(2000);
-          }
-        }
-
-        for (let t = 1; t <= 6; t++) {
-          const btn = await esperar(acharBotaoPostar, 5000);
-          if (!btn) {
-            await sleep(1500);
-            continue;
-          }
-          cliqueReal(btn);
-          const t0 = Date.now();
-          while (Date.now() - t0 < 8000) {
-            if (!document.querySelector('div[role="dialog"]')) {
-              return { ok: true, tentativa: t };
-            }
-            await sleep(500);
-          }
-        }
-
-        return { ok: false, motivo: 'modal não fechou (aprovação/revisão/bloqueio)' };
-      }
-    });
-    resultado = inj?.result || resultado;
-  } catch (err) {
-    resultado = { ok: false, motivo: err.message };
-  }
-
-  const postadosAtualizados = Array.from(new Set([...(data.gruposPostados || []), grupoNorm]));
-
-  await appendLog(
-    resultado.ok
-      ? `Publicado no grupo ${idx + 1}/${fila.length}.`
-      : `Falha no grupo ${idx + 1}/${fila.length}: ${resultado.motivo}.`
-  );
-
-  const atual = await chrome.storage.local.get(['filaAtiva']);
-  if (!atual.filaAtiva) {
-    await chrome.storage.local.set({
-      executandoTurno: false,
-      proximoPostEm: 0,
-      statusFila: 'Parada',
-      ultimoGrupoPostado: grupoNorm,
-      gruposPostados: postadosAtualizados
-    });
-    return;
-  }
-
-  const proximoIdx = escolherProximoIndiceValido(fila, idx + 1, grupoNorm, postadosAtualizados);
-  if (proximoIdx === -1) {
-    await chrome.storage.local.set({
-      filaAtiva: false,
-      executandoTurno: false,
-      indiceAtual: 0,
-      proximoPostEm: 0,
-      statusFila: 'Concluída',
-      ultimoGrupoPostado: grupoNorm,
-      gruposPostados: postadosAtualizados
-    });
-    await appendLog('Todas as publicações da fila foram concluídas sem repetir grupo em sequência.');
-    return;
-  }
-
-  const minSeg = Math.max(30, parseInt(data.delayMin, 10) || 60);
-  const maxSeg = Math.max(minSeg, parseInt(data.delayMax, 10) || 120);
-  const esperaSeg = Math.floor(Math.random() * (maxSeg - minSeg + 1)) + minSeg;
-  const proximoPostEm = Date.now() + esperaSeg * 1000;
-
-  await chrome.storage.local.set({
-    indiceAtual: proximoIdx,
-    executandoTurno: false,
-    proximoPostEm,
-    statusFila: `Aguardando ${esperaSeg}s`,
-    ultimoGrupoPostado: grupoNorm,
-    gruposPostados: postadosAtualizados
-  });
-
-  await appendLog(`Próximo envio em ${esperaSeg}s (grupo ${proximoIdx + 1}/${fila.length}).`);
-  chrome.alarms.create(ALARME_FILA, { when: proximoPostEm });
+  const avisos = () => Array.from(document.querySelectorAll('[role="alert"], [role="status"]'),
+    el => el.innerText.trim().toLowerCase());
+  const anteriores = new Set(avisos());
+  btn.click();
+  const estado = await esperar(() => {
+    for (const aviso of avisos()) {
+      if (anteriores.has(aviso)) continue;
+      if (/^(sua publicação está aguardando aprovação|your post is pending approval)[.!]?$/.test(aviso)) return 'pendente';
+      if (/^(sua publicação foi publicada|your post was published|your post has been published)[.!]?$/.test(aviso)) return 'publicada';
+    }
+  }, 10000);
+  return { estado: estado || 'indeterminada' };
 }
 
 chrome.action.onClicked.addListener(async () => {
@@ -366,60 +228,131 @@ chrome.action.onClicked.addListener(async () => {
   }
 });
 
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === ALARME_FILA) {
-    executarTurnoFila();
+const local = chrome.storage.local;
+const parada = { filaAtiva: false, executandoTurno: false, proximoPostEm: 0 };
+
+// Serializa apenas transições de estado. Parar continua disponível durante a navegação.
+let sequencia = Promise.resolve();
+function serializar(fn) {
+  const tarefa = sequencia.then(fn);
+  sequencia = tarefa.catch(console.error);
+  return tarefa;
+}
+
+async function parar(statusFila) {
+  await local.set({ ...parada, statusFila });
+  await chrome.alarms.clear(ALARME_FILA);
+  await appendLog(statusFila);
+}
+
+async function iniciar(msg) {
+  if ((await local.get('filaAtiva')).filaAtiva) return { ok: false, motivo: 'Fila já ativa.' };
+  const filaGrupos = deduplicarFilaSemRepetirSequencia(msg.filaGrupos);
+  if (filaGrupos.length < 2 || filaGrupos.length !== msg.filaGrupos.length) {
+    return { ok: false, motivo: 'Selecione ao menos dois grupos válidos, sem duplicatas.' };
   }
+  const mensagem = msg.mensagem?.trim() || '';
+  if (!mensagem && !msg.imagemSalva?.dataUrl) return { ok: false, motivo: 'Conteúdo vazio.' };
+  const delayMin = Math.max(30, parseInt(msg.delayMin, 10) || 60);
+  const delayMax = Math.max(delayMin, parseInt(msg.delayMax, 10) || 120);
+  await chrome.alarms.clear(ALARME_FILA);
+  await local.set({
+    ...parada, filaAtiva: true, execucao: crypto.randomUUID(), indiceAtual: 0,
+    filaGrupos, mensagem, imagemSalva: msg.imagemSalva || null, delayMin, delayMax,
+    resultados: [], gruposPostados: [], logsFila: [], statusFila: 'Iniciando'
+  });
+  solicitarTurno();
+  return { ok: true };
+}
+
+function solicitarTurno() {
+  serializar(async () => {
+    const d = await local.get(['filaAtiva','execucao','executandoTurno','indiceAtual','filaGrupos','proximoPostEm']);
+    if (!d.filaAtiva || d.executandoTurno || d.proximoPostEm > Date.now()) return;
+    const destino = d.filaGrupos[d.indiceAtual];
+    await local.set({ executandoTurno: true, proximoPostEm: 0, statusFila: 'Preparando publicação' });
+    await appendLog('Abrindo ' + destino);
+    executar(d.execucao, destino);
+  }).catch(() => serializar(() => parar('Erro ao iniciar turno. Revise a fila.')));
+}
+
+async function executar(execucao, destino) {
+  let resultado = { estado: 'falha' };
+  try {
+    const tabId = await obterOuCriarAbaTrabalho(destino);
+    if (!await esperarCarregamento(tabId)) {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab.pendingUrl || normalizarUrlGrupo(tab.url) !== destino) {
+        throw new Error('Tempo esgotado sem chegar ao grupo selecionado');
+      }
+      // O editor pode estar pronto mesmo com recursos da página ainda carregando.
+    }
+    resultado = { estado: 'indeterminada' };
+    const [inj] = await chrome.scripting.executeScript({
+      target: { tabId }, func: publicar, args: [execucao, destino]
+    });
+    if (inj?.result) resultado = { estado: 'falha', ...inj.result };
+  } catch (erro) {
+    resultado.motivo = erro.message;
+  }
+  await serializar(async () => {
+    const d = await local.get(['filaAtiva','execucao','resultados','filaGrupos','indiceAtual','delayMin','delayMax']);
+    if (!d.filaAtiva || d.execucao !== execucao) return;
+    try {
+      await finalizar(d, destino, resultado);
+    } catch (erro) {
+      await parar('Fila interrompida. Confira o último envio. ' + erro.message);
+    }
+  });
+}
+
+async function finalizar(d, destino, resultado) {
+  const resultados = [...d.resultados, { destino, ...resultado }];
+  const gruposPostados = resultados.filter(r => r.estado === 'publicada').map(r => r.destino);
+  const indiceAtual = d.indiceAtual + 1;
+  const dados = { resultados, gruposPostados, indiceAtual, executandoTurno: false };
+  await appendLog(`${destino} — ${resultado.estado} ${resultado.motivo || ''}`);
+  if (indiceAtual >= d.filaGrupos.length) {
+    const resumo = ['publicada','pendente','falha','indeterminada']
+      .map(e => e + ': ' + resultados.filter(r => r.estado === e).length).join(' / ');
+    await local.set({ ...dados, ...parada, statusFila: 'Finalizada' });
+    await appendLog(resumo);
+    return;
+  }
+  const segundos = d.delayMin + Math.floor(Math.random() * (d.delayMax - d.delayMin + 1));
+  const proximoPostEm = Date.now() + segundos * 1000;
+  await local.set({ ...dados, proximoPostEm, statusFila: 'Aguardando' });
+  await chrome.alarms.create(ALARME_FILA, { when: proximoPostEm });
+}
+
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === ALARME_FILA) solicitarTurno();
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.acao === 'INICIAR_FILA') {
-    (async () => {
-      chrome.alarms.clear(ALARME_FILA);
-      const d = await chrome.storage.local.get(['filaGrupos']);
-      const filaLimpa = deduplicarFilaSemRepetirSequencia(d.filaGrupos || []);
+chrome.runtime.onMessage.addListener((msg, sender, responder) => {
+  if (!['INICIAR_FILA','PARAR_FILA','ALTERAR_IMAGEM'].includes(msg?.acao)) return;
+  serializar(async () => {
+    if (msg.acao === 'ALTERAR_IMAGEM') {
+      if ((await local.get('filaAtiva')).filaAtiva) return { ok: false, motivo: 'Fila ativa.' };
+      await local.set({ imagemSalva: msg.imagemSalva });
+      return { ok: true };
+    }
+    if (msg.acao === 'INICIAR_FILA') return iniciar(msg);
+    await parar('Parada pelo usuário. Confira qualquer envio em andamento.');
+    return { ok: true };
+  }).then(responder, erro => responder({ ok: false, motivo: erro.message }));
+  return true;
+});
 
-      if (filaLimpa.length <= 1) {
-        await chrome.storage.local.set({
-          filaAtiva: false,
-          executandoTurno: false,
-          proximoPostEm: 0,
-          statusFila: 'Parada'
-        });
-        await appendLog('Selecione pelo menos 2 grupos diferentes para iniciar a fila.');
-        sendResponse({ ok: false });
-        return;
-      }
-
-      await chrome.storage.local.set({
-        filaGrupos: filaLimpa,
-        filaAtiva: true,
-        executandoTurno: false,
-        indiceAtual: 0,
-        proximoPostEm: 0,
-        ultimoGrupoPostado: '',
-        gruposPostados: [],
-        logsFila: [],
-        statusFila: 'Iniciando...'
-      });
-      executarTurnoFila();
-      sendResponse({ ok: true });
-    })();
-    return true;
-  }
-
-  if (msg?.acao === 'PARAR_FILA') {
-    (async () => {
-      chrome.alarms.clear(ALARME_FILA);
-      await chrome.storage.local.set({
-        filaAtiva: false,
-        executandoTurno: false,
-        proximoPostEm: 0,
-        statusFila: 'Parada'
-      });
-      await appendLog('Fila interrompida pelo usuário.');
-      sendResponse({ ok: true });
-    })();
-    return true;
+// O worker MV3 pode ser recriado entre alarmes ou durante uma publicação.
+serializar(async () => {
+  const d = await local.get(['filaAtiva','execucao','executandoTurno','proximoPostEm']);
+  if (!d.filaAtiva) return;
+  if (!d.execucao || d.executandoTurno || !d.proximoPostEm) {
+    await parar('Interrompida. Confira o último grupo antes de reiniciar.');
+  } else if (d.proximoPostEm <= Date.now()) {
+    solicitarTurno();
+  } else {
+    await chrome.alarms.create(ALARME_FILA, { when: d.proximoPostEm });
   }
 });

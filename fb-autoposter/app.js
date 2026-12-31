@@ -1,5 +1,7 @@
 const LIMITE_CARACTERES = 63206;
 let gruposCarregados = [];
+let buscando = false;
+let lendoImagem = false;
 let imagemSalva = null;
 
 const logEl = document.getElementById('log');
@@ -23,12 +25,12 @@ let estadoFilaLocal = {
 
 function addLog(msg) {
   const hora = new Date().toLocaleTimeString('pt-BR');
-  logEl.innerHTML += `[${hora}] ${msg}<br>`;
+  logEl.textContent += `[${hora}] ${msg}\n`;
   logEl.scrollTop = logEl.scrollHeight;
 }
 
 function renderizarLogs(logs) {
-  logEl.innerHTML = (Array.isArray(logs) ? logs : []).join('<br>');
+  logEl.textContent = (Array.isArray(logs) ? logs : []).join('\n');
   logEl.scrollTop = logEl.scrollHeight;
 }
 
@@ -40,6 +42,9 @@ function formatarTempo(seg) {
 }
 
 function atualizarPainelFila() {
+  for (const id of ['btnIniciar','imagemInput','btnRemoverImg','btnPuxarGrupos','mensagem','delayMin','delayMax']) {
+    document.getElementById(id).disabled = estadoFilaLocal.filaAtiva || buscando || lendoImagem;
+  }
   const total = Array.isArray(estadoFilaLocal.filaGrupos) ? estadoFilaLocal.filaGrupos.length : 0;
   const atual = total > 0 ? Math.min((estadoFilaLocal.indiceAtual || 0) + 1, total) : 0;
 
@@ -94,15 +99,27 @@ function renderizarGrupos(filtro = '') {
     return;
   }
 
-  listaEl.innerHTML = filtrados.map(g => `
-    <label class="group-item" style="font-weight:normal; margin:0; cursor:pointer;">
-      <input type="checkbox" class="chk-grupo" data-url="${g.url}" ${g.selecionado ? 'checked' : ''}>
-      <div class="group-info">
-        <div class="group-name">${g.nome}</div>
-        <div class="group-url">${g.url}</div>
-      </div>
-    </label>
-  `).join('');
+  listaEl.replaceChildren();
+  for (const g of filtrados) {
+    const item = document.createElement('label');
+    item.className = 'group-item';
+    item.style.cssText = 'font-weight:normal; margin:0; cursor:pointer';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.className = 'chk-grupo';
+    check.dataset.url = g.url;
+    check.checked = g.selecionado;
+    const info = document.createElement('div');
+    info.className = 'group-info';
+    for (const [classe, texto] of [['group-name', g.nome], ['group-url', g.url]]) {
+      const campo = document.createElement('div');
+      campo.className = classe;
+      campo.textContent = texto;
+      info.append(campo);
+    }
+    item.append(check, info);
+    listaEl.append(item);
+  }
 
   document.querySelectorAll('.chk-grupo').forEach(chk => {
     chk.addEventListener('change', (e) => {
@@ -373,23 +390,34 @@ document.getElementById('imagemInput').addEventListener('change', (e) => {
     return;
   }
 
+  lendoImagem = true;
+  atualizarPainelFila();
   const reader = new FileReader();
   reader.onload = async () => {
-    imagemSalva = {
+    const novaImagem = {
       name: file.name,
       type: file.type,
       dataUrl: reader.result
     };
-    await chrome.storage.local.set({ imagemSalva });
+    const salva = await enviarComando({ acao: 'ALTERAR_IMAGEM', imagemSalva: novaImagem });
+    lendoImagem = false;
+    atualizarPainelFila();
+    if (!salva) return;
+    imagemSalva = novaImagem;
     atualizarPreviewImagem();
     addLog(`Imagem anexada: ${file.name}`);
+  };
+  reader.onerror = () => {
+    lendoImagem = false;
+    atualizarPainelFila();
+    addLog('Falha ao ler a imagem.');
   };
   reader.readAsDataURL(file);
 });
 
 document.getElementById('btnRemoverImg').addEventListener('click', async () => {
+  if (!await enviarComando({ acao: 'ALTERAR_IMAGEM', imagemSalva: null })) return;
   imagemSalva = null;
-  await chrome.storage.local.remove('imagemSalva');
   atualizarPreviewImagem();
   addLog('Imagem removida.');
 });
@@ -404,19 +432,9 @@ document.getElementById('btnConectarFB').addEventListener('click', async () => {
   }
 });
 
-document.getElementById('btnGoogle').addEventListener('click', () => {
-  chrome.identity.getAuthToken({ interactive: true }, (token) => {
-    if (chrome.runtime.lastError || !token) {
-      addLog('Erro Google OAuth2: configure o client_id válido no manifest.json.');
-      return;
-    }
-    addLog('Conta Google conectada com sucesso.');
-  });
-});
-
 document.getElementById('btnPuxarGrupos').addEventListener('click', async () => {
   const btn = document.getElementById('btnPuxarGrupos');
-  btn.disabled = true;
+  buscando = btn.disabled = true;
   btn.textContent = 'Buscando...';
 
   const encontrados = await lerGruposDaAbaAberta();
@@ -432,7 +450,7 @@ document.getElementById('btnPuxarGrupos').addEventListener('click', async () => 
     addLog('Nenhum grupo encontrado. Abra facebook.com/groups/joins/ na sua aba do Facebook e clique novamente.');
   }
 
-  btn.disabled = false;
+  buscando = btn.disabled = false;
   btn.textContent = 'Puxar meus grupos';
 });
 
@@ -468,8 +486,8 @@ document.getElementById('btnIniciar').addEventListener('click', async () => {
     document.getElementById('delayMax').value = delayMax;
   }
 
-  if (selecionados.length === 0) {
-    addLog('Selecione pelo menos um grupo.');
+  if (selecionados.length < 2) {
+    addLog('Selecione pelo menos dois grupos diferentes.');
     return;
   }
   if (!mensagem && !imagemSalva) {
@@ -477,18 +495,20 @@ document.getElementById('btnIniciar').addEventListener('click', async () => {
     return;
   }
 
-  await chrome.storage.local.set({
-    mensagem,
-    delayMin,
-    delayMax,
-    imagemSalva,
-    filaGrupos: selecionados,
-    indiceAtual: 0
-  });
-
-  chrome.runtime.sendMessage({ acao: 'INICIAR_FILA' });
+  await enviarComando({ acao: 'INICIAR_FILA', mensagem, delayMin, delayMax,
+    imagemSalva, filaGrupos: selecionados });
 });
 
+async function enviarComando(msg) {
+  try {
+    const resposta = await chrome.runtime.sendMessage(msg);
+    if (resposta?.ok) return true;
+    addLog(resposta?.motivo || 'Comando não confirmado.');
+  } catch (erro) {
+    addLog(erro.message);
+  }
+}
+
 document.getElementById('btnParar').addEventListener('click', () => {
-  chrome.runtime.sendMessage({ acao: 'PARAR_FILA' });
+  enviarComando({ acao: 'PARAR_FILA' });
 });

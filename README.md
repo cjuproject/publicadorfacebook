@@ -2,7 +2,7 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão inicial importada do projeto enviado. O código ainda precisa de revisão e testes em navegador antes de ser considerado estável.
+> **Status:** versão experimental 2.4.3. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
 
 ## Funcionalidades presentes nesta versão
 
@@ -26,7 +26,8 @@ fb-autoposter/
 ├── popup.html
 ├── popup.js
 └── icons/
-    └── logo.svg
+    ├── logo.svg
+    └── logo{16,48,128}.png
 ```
 
 ## Instalação para desenvolvimento
@@ -40,13 +41,20 @@ fb-autoposter/
 
 No Microsoft Edge, acesse `edge://extensions` e siga os mesmos passos.
 
-## Configuração OAuth
+## Uso e resultados
 
-O `manifest.json` contém um valor de exemplo em `oauth2.client_id`:
+Selecione pelo menos dois grupos diferentes, confira o texto e a imagem opcional (até 4 MB) e inicie a fila. O intervalo mínimo aceito é de 30 segundos. A extensão usa a sessão do Facebook aberta no navegador. A opção Google foi retirada porque não havia um cliente OAuth configurado.
 
-`SEU_CLIENT_ID_AQUI.apps.googleusercontent.com`
+O painel mostra o resultado de cada tentativa e um resumo ao final.
 
-O login Google não funcionará até que seja configurado um Client ID válido no Google Cloud e o identificador correspondente seja configurado no manifesto. O uso básico do painel não deve ser confundido com autenticação Google.
+- **Publicada** indica que apareceu uma nova mensagem de confirmação reconhecida na página.
+- **Pendente** indica uma mensagem reconhecida de espera por aprovação.
+- **Falha** indica que a preparação não pôde ser concluída.
+- **Indeterminada** indica ausência de confirmação reconhecida ou perda de comunicação com a página. Confira o grupo antes de repetir qualquer envio.
+
+Cada tentativa faz no máximo um clique de publicação. A detecção depende de mensagens específicas em português ou inglês e pode falhar com alterações na interface. A prévia do anexo não garante que o servidor concluiu o upload.
+
+Parar cancela os próximos envios e não desfaz um clique já realizado. Ao reiniciar o serviço, uma espera agendada é restaurada. Uma tentativa interrompida exige conferência manual. Iniciar outra fila substitui os resultados e registros anteriores. Mensagem, imagem e grupos ficam no armazenamento local do navegador.
 
 ## Compatibilidade
 
@@ -59,19 +67,40 @@ O projeto usa APIs de extensão do Chromium e Manifest V3. A compatibilidade com
 - Respeite os Termos e Padrões da Comunidade do Facebook, as regras de cada grupo e as leis aplicáveis. Evite spam, conteúdo repetitivo e automações que possam prejudicar pessoas ou contas.
 - A extensão não deve solicitar nem armazenar sua senha do Facebook. A sessão é a sessão já autenticada no navegador.
 
-## Desenvolvimento e próximas melhorias
+## Validação
 
-O repositório será atualizado incrementalmente. As correções serão feitas em etapas, preservando as funcionalidades existentes sempre que possível.
+Na raiz do repositório, use `node --test` com Node.js 22 ou superior. Os testes simulam as APIs do Chromium e não acessam o Facebook.
 
-Sugestões iniciais de trabalho:
+Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions`, confira a rejeição de um único grupo e use apenas grupos de teste autorizados. Verifique texto, imagem, moderação, cancelamento, fechamento da aba e reinício durante a espera. Compare o resumo com o resultado visível em cada grupo antes de repetir uma tentativa.
 
-1. Revisar o fluxo de execução da fila e evitar responsabilidades duplicadas entre scripts.
-2. Melhorar a confirmação do resultado de cada publicação.
-3. Tratar falhas, interrupções e retomada após reiniciar o navegador.
-4. Validar permissões e compatibilidade entre navegadores.
-5. Revisar segurança, acessibilidade e interface.
+## Próximos passos
+
+- Validar os seletores e as mensagens de confirmação em cada navegador suportado.
+- Consolidar os scripts antigos de popup e conteúdo após verificar os fluxos em navegador.
+- Permitir consulta e limpeza do histórico local.
 
 ## Histórico de versões
+
+### 2.4.3 — Clique automático em Postar
+
+Após preencher o editor, a extensão aguarda até 25 segundos pelo conteúdo esperado e pelo botão habilitado. Quando as verificações passam por um segundo, revalida a fila e clica uma vez automaticamente. A comparação tolera diferenças de espaços e quebras de linha geradas pelo editor. Se o texto, a prévia ou o botão não forem reconhecidos, consulte o motivo no registro.
+
+O teste opcional `python tests/editor.py` requer Playwright para Python e Chromium em `/usr/bin/chromium`. Ele simula o editor com texto, link e anexo e intercepta todas as requisições da página.
+
+### 2.4.2 — Abertura do editor
+
+- Ignora janelas ocultas e procura o editor visível aberto pelo clique em “Escreva algo…”.
+- Verifica o estado da aba se o evento de carregamento já passou. Se a página ainda carregar recursos após 20 segundos, procura o editor apenas no destino validado.
+- Se o grupo abrir sem o editor, confira o registro do painel. Antes de reiniciar, verifique se houve algum envio e desmarque os grupos já publicados.
+
+### 2.4.1 — Confiabilidade da fila
+
+- Separa falhas, confirmações, moderação e resultados indeterminados.
+- Verifica destino, conteúdo e prévia de imagem antes do clique.
+- Evita inícios simultâneos e descarta resultados de execuções antigas.
+- Trata timeout, interrupções e recuperação de alarmes.
+- Exibe dados externos como texto, reduz permissões e usa ícones PNG no manifesto.
+- Inclui testes automatizados da fila.
 
 ### 2.4 — Base inicial
 - Importação da versão enviada para o repositório.
