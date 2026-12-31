@@ -2,7 +2,7 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão experimental 2.4.8. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
+> **Status:** versão experimental 2.4.9. O fechamento automático ainda precisa de validação em grupos de teste autorizados.
 
 ## Funcionalidades presentes nesta versão
 
@@ -66,6 +66,10 @@ O painel mostra o resultado de cada tentativa e um resumo ao final.
 - **Falha** indica que a preparação não pôde ser concluída.
 - **Indeterminada** indica ausência de confirmação reconhecida ou perda de comunicação com a página. Confira o grupo antes de repetir qualquer envio.
 
+Cada tentativa abre uma nova aba de trabalho em segundo plano. Após registrar **Publicada**, a extensão espera três segundos e verifica se a aba ainda contém o mesmo documento do grupo na mesma janela. Se as verificações passarem, ela fecha essa aba, mesmo se você estiver olhando para ela. Fixe a aba para mantê-la aberta. A espera não aumenta o intervalo já agendado para o próximo grupo.
+
+Abas pessoais não são reutilizadas. A extensão preserva a aba de trabalho se detectar navegação, recarga, mudança de janela, interrupção ou falta de confirmação. Tentativas pendentes, falhas e indeterminadas ficam abertas para conferência. Se o navegador não permitir fechar a aba, o resultado confirmado continua salvo e não há reenvio.
+
 Cada tentativa faz no máximo um clique de publicação. A detecção depende de mensagens específicas em português ou inglês e pode falhar com alterações na interface. A prévia do anexo não garante que o servidor concluiu o upload.
 
 Parar cancela os próximos envios e não desfaz um clique já realizado. Ao reiniciar o serviço, uma espera agendada é restaurada. Uma tentativa interrompida exige conferência manual. Iniciar outra fila substitui os resultados e registros anteriores. Mensagem, imagem e grupos ficam no armazenamento local do navegador.
@@ -102,6 +106,10 @@ Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions
 - Permitir consulta e limpeza do histórico local.
 
 ## Histórico de versões
+
+### 2.4.9 — Fechamento após confirmação
+
+Mantém a rotina de publicação da versão 2.4.8. O fechamento ocorre separadamente, após salvar o resultado e aguardar três segundos. O teste `node --test tests/fila.test.js` simula a espera, a identidade da aba e do documento, mudanças durante o intervalo, o último grupo e falhas de fechamento sem repetir a postagem.
 
 ### 2.4.8 — Texto com várias linhas e validação do editor
 

@@ -1,7 +1,6 @@
 const ALARME_FILA = 'fb_autoposter_turno';
 const JOINS = 'https://www.facebook.com/groups/joins/';
 const reservados = new Set('feed discover joins notifications create category categories search media files members invites requests suggestions admin manage yourgroups'.split(' '));
-let abaTrabalhoId = null;
 
 function normalizarUrlGrupo(url) {
   try {
@@ -36,24 +35,6 @@ async function appendLog(texto) {
   const logs = Array.isArray(d.logsFila) ? d.logsFila.slice(-150) : [];
   logs.push(`[${new Date().toLocaleTimeString('pt-BR')}] ${texto}`);
   await chrome.storage.local.set({ logsFila: logs });
-}
-
-async function obterOuCriarAbaTrabalho(url) {
-  if (abaTrabalhoId !== null) {
-    try {
-      const tab = await chrome.tabs.get(abaTrabalhoId);
-      if (tab?.id) {
-        await chrome.tabs.update(tab.id, { url, active: false });
-        return tab.id;
-      }
-    } catch (_) {
-      abaTrabalhoId = null;
-    }
-  }
-
-  const tab = await chrome.tabs.create({ url, active: false });
-  abaTrabalhoId = tab.id;
-  return tab.id;
 }
 
 function esperarCarregamento(tabId, timeoutMs = 20000) {
@@ -431,8 +412,16 @@ function solicitarTurno() {
 
 async function executar(execucao, destino) {
   let resultado = { estado: 'falha' };
+  let tabId, documento, urlInicial, janela;
+  let navegou = false, observando = false;
+  const observar = (id, info) => {
+    if (id === tabId && (info.url || info.status === 'loading' || info.pinned)) navegou = true;
+  };
   try {
-    const tabId = await obterOuCriarAbaTrabalho(destino);
+    // Cada tentativa possui sua própria aba. Nunca reutilizar uma aba deixada para conferência.
+    const criada = await chrome.tabs.create({ url: destino, active: false });
+    tabId = criada.id;
+    janela = criada.windowId;
     if (!await esperarCarregamento(tabId)) {
       const tab = await chrome.tabs.get(tabId);
       if (tab.pendingUrl || normalizarUrlGrupo(tab.url) !== destino) {
@@ -440,23 +429,57 @@ async function executar(execucao, destino) {
       }
       // O editor pode estar pronto mesmo com recursos da página ainda carregando.
     }
+    chrome.tabs.onUpdated.addListener(observar);
+    observando = true;
+    const inicial = await chrome.tabs.get(tabId);
+    urlInicial = inicial.url;
+    if (inicial.pendingUrl || normalizarUrlGrupo(urlInicial) !== destino) throw new Error('Destino alterado antes da publicação');
     resultado = { estado: 'indeterminada' };
     const [inj] = await chrome.scripting.executeScript({
       target: { tabId }, func: publicar, args: [execucao, destino]
     });
     if (inj?.result) resultado = { estado: 'falha', ...inj.result };
+    documento = inj?.documentId;
   } catch (erro) {
     resultado.motivo = erro.message;
   }
-  await serializar(async () => {
-    const d = await local.get(['filaAtiva','execucao','resultados','filaGrupos','indiceAtual','delayMin','delayMax']);
-    if (!d.filaAtiva || d.execucao !== execucao) return;
+  try {
+    const confirmado = await serializar(async () => {
+      const d = await local.get(['filaAtiva','execucao','resultados','filaGrupos','indiceAtual','delayMin','delayMax']);
+      if (!d.filaAtiva || d.execucao !== execucao || d.filaGrupos[d.indiceAtual] !== destino) return false;
+      try {
+        await finalizar(d, destino, resultado);
+        return resultado.estado === 'publicada';
+      } catch (erro) {
+        await parar('Fila interrompida. Confira o último envio. ' + erro.message);
+        return false;
+      }
+    });
+    // O resultado e o próximo turno já estão salvos. Nunca repetir um envio por erro de limpeza.
     try {
-      await finalizar(d, destino, resultado);
-    } catch (erro) {
-      await parar('Fila interrompida. Confira o último envio. ' + erro.message);
+      if (!confirmado || !documento || navegou) return;
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      if (navegou) return;
+      const [atual] = await chrome.scripting.executeScript({
+        target: { tabId, documentIds: [documento] }, func: () => location.href
+      });
+      const fila = await local.get(['execucao', 'statusFila','filaAtiva']);
+      if (fila.execucao !== execucao || (!fila.filaAtiva && fila.statusFila !== 'Finalizada')) return;
+      const aba = await chrome.tabs.get(tabId);
+      if (navegou || aba.pinned || aba.pendingUrl || aba.status !== 'complete' ||
+          aba.windowId !== janela || aba.url !== urlInicial || atual?.result !== urlInicial ||
+          atual.documentId !== documento || atual.frameId !== 0) return;
+      await chrome.tabs.remove(tabId);
+    } catch {
+      await serializar(async () => {
+        if ((await local.get('execucao')).execucao === execucao) {
+          await appendLog('Publicação confirmada. Não foi possível fechar a aba automaticamente. Sem reenvio.');
+        }
+      }).catch(() => {});
     }
-  });
+  } finally {
+    if (observando) chrome.tabs.onUpdated.removeListener(observar);
+  }
 }
 
 async function finalizar(d, destino, resultado) {
