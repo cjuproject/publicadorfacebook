@@ -182,14 +182,12 @@ async function buscarGrupos(windowId, manual, buscaId) {
 
 async function publicar(idTurno, destino) {
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-  const cliqueReal = (el) => {
-    if (!el) return;
+  const prepararClique = (el) => {
     el.scrollIntoView({ block: 'center', behavior: 'instant' });
     const opts = { bubbles: true, cancelable: true, view: window };
     el.dispatchEvent(new PointerEvent('pointerdown', opts));
     el.dispatchEvent(new MouseEvent('mousedown', opts));
     el.dispatchEvent(new MouseEvent('mouseup', opts));
-    el.click();
   };
   const esperar = async (fn, timeout = 15000) => {
     const ini = Date.now();
@@ -209,21 +207,16 @@ async function publicar(idTurno, destino) {
     return new File([u8arr], filename, { type: mimeType });
   };
   const acharBotaoPostar = () => {
-    const escopos = [dialog];
     const rotulos = ['postar', 'publicar', 'post', 'publish'];
-    for (const escopo of escopos) {
-      const btns = Array.from(escopo.querySelectorAll('div[role="button"], button'));
-      const alvo = btns.find(el => {
-        const rect = el.getBoundingClientRect();
-        if (!rect.width || !rect.height || !visivel(el)) return false;
-        const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
-        const txt = (el.innerText || '').trim().toLowerCase();
-        const disabled = el.getAttribute('aria-disabled') === 'true' || el.disabled === true;
-        return !disabled && (rotulos.includes(aria) || rotulos.includes(txt));
-      });
-      if (alvo) return alvo;
-    }
-    return null;
+    const candidatos = Array.from(dialog.querySelectorAll('[role="button"], button')).filter(el => {
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height || !visivel(el)) return false;
+      const aria = (el.getAttribute('aria-label') || '').trim();
+      return rotulos.includes((aria || el.innerText || '').trim().toLowerCase());
+    });
+    if (candidatos.length !== 1) return null;
+    const [alvo] = candidatos;
+    return alvo.disabled || alvo.closest('[aria-disabled="true"], [inert]') ? null : alvo;
   };
 
   const cfg = await chrome.storage.local.get(['mensagem','imagemSalva','filaAtiva','execucao']);
@@ -254,12 +247,20 @@ async function publicar(idTurno, destino) {
   if (!destinoCorreto() || !fila.filaAtiva || fila.execucao !== idTurno) {
     return { motivo: 'Destino alterado ou fila interrompida antes de abrir o editor.' };
   }
-  cliqueReal(abrir);
+  prepararClique(abrir);
+  abrir.click();
   const dialog = await esperar(() => janelas().find(el =>
     !janelasAnteriores.has(el) && el.querySelector('[contenteditable="true"]')), 15000);
   if (!dialog) return { motivo: 'Clique em “Escreva algo…” sem abertura do editor.' };
 
-  const previa = () => dialog.querySelector('img[src^="blob:"], [aria-label*="Remover foto"], [aria-label*="Remove photo"], [aria-label*="Remover imagem"], [aria-label*="Remove image"]');
+  // Ao finalizar o upload, o Facebook troca a URL blob por uma imagem remota.
+  // "Remover anexo" sozinho também pode pertencer a um cartão de link.
+  const previa = () => {
+    if (dialog.querySelector('img[src^="blob:"], [aria-label*="Remover foto" i], [aria-label*="Remove photo" i], [aria-label*="Remover imagem" i], [aria-label*="Remove image" i]')) return true;
+    const remover = dialog.querySelector('[aria-label="Remover anexo" i], [aria-label="Remove attachment" i]');
+    const editar = dialog.querySelector('[aria-label^="Editar foto" i], [aria-label^="Edit photo" i]');
+    return Boolean(remover && editar && visivel(remover) && visivel(editar));
+  };
   if (previa()) return { motivo: 'Imagem preexistente' };
   if (cfg.imagemSalva?.dataUrl) {
     const input = await esperar(() => dialog.querySelector('input[type="file"]'), 6000);
@@ -289,7 +290,7 @@ async function publicar(idTurno, destino) {
     if (!campo || !campo.isConnected) return 'Editor indisponível após preencher';
     if (normalizar(campo.innerText) !== normalizar(cfg.mensagem)) return 'Texto do editor difere da mensagem';
     if (Boolean(cfg.imagemSalva) !== Boolean(previa())) return 'Anexo divergente após processamento';
-    if (!acharBotaoPostar()) return 'Botão Postar indisponível ou desativado';
+    if (!acharBotaoPostar()) return 'Botão Postar ausente, ambíguo ou desativado';
     return '';
   };
   let motivo;
@@ -312,8 +313,13 @@ async function publicar(idTurno, destino) {
   if (!btn?.isConnected) return { motivo: 'Botão Postar removido antes do clique' };
 
   const avisos = () => Array.from(document.querySelectorAll('[role="alert"], [role="status"]'),
-    el => el.innerText.trim().toLowerCase());
+    el => (el.innerText || '').trim().toLowerCase());
   const anteriores = new Set(avisos());
+  prepararClique(btn);
+  const ultimaFila = await chrome.storage.local.get(['filaAtiva','execucao']);
+  if (!ultimaFila.filaAtiva || ultimaFila.execucao !== idTurno) return { motivo: 'Cancelada' };
+  motivo = validar();
+  if (motivo || acharBotaoPostar() !== btn) return { motivo: motivo || 'Botão Postar mudou antes do clique' };
   btn.click();
   const estado = await esperar(() => {
     for (const aviso of avisos()) {
@@ -322,7 +328,7 @@ async function publicar(idTurno, destino) {
       if (/^(sua publicação foi publicada|your post was published|your post has been published)[.!]?$/.test(aviso)) return 'publicada';
     }
   }, 10000);
-  return { estado: estado || 'indeterminada' };
+  return estado ? { estado } : { estado: 'indeterminada', motivo: 'Um clique realizado sem confirmação. Confira o grupo antes de repetir.' };
 }
 
 chrome.action.onClicked.addListener(async () => {

@@ -2,7 +2,7 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão experimental 2.4.6. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
+> **Status:** versão experimental 2.4.7. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
 
 ## Funcionalidades presentes nesta versão
 
@@ -102,6 +102,14 @@ Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions
 - Permitir consulta e limpeza do histórico local.
 
 ## Histórico de versões
+
+### 2.4.7 — Reconhecimento da foto após o processamento
+
+Quando a prévia temporária desaparece, a extensão também reconhece a combinação visível de **Editar foto/vídeo** e **Remover anexo** em português ou inglês. Um controle genérico de remoção de anexo sozinho não comprova a presença de uma foto. A verificação visual não garante a identidade do arquivo no servidor.
+
+O editor precisa ter um único botão visível com rótulo exato de publicação. A extensão posiciona o botão e simula os eventos de pressão, confere novamente a fila, o destino, o conteúdo e o botão e só então faz um clique. Se o resultado for indeterminado, confira o grupo antes de tentar novamente. Não recarregue a extensão durante uma fila.
+
+Para executar os cenários simulados de publicação, use `node tests/editor-simulado.cjs` com Playwright para Node.js e Chromium instalados. Para usar o Google Chrome instalado, defina a variável de ambiente `CHROME_CHANNEL` como `chrome`. O teste usa um perfil descartável, página em memória e contexto offline, sem abrir o Facebook. Ele cobre a troca da prévia, texto, imagem, cancelamento, mudanças de destino ou conteúdo, botões ambíguos e ausência de confirmação.
 
 ### 2.4.6 — Conferência do total e recuperação
 
