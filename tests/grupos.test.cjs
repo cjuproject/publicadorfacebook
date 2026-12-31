@@ -25,17 +25,33 @@ async function simular(modo) {
       async get(id) { assert.equal(id, 42); return { status: 'complete', url, active: modo === 'ativa' }; },
       async remove(id) { removidas.push(id); }
     },
-    scripting: { async executeScript({ target, func }) {
+    scripting: { async executeScript({ target, func, args = [] }) {
       assert.equal(target.tabId, 42);
       assert.equal(func.name, 'lerPaginaGrupos');
       if (modo === 'erro') throw Error('falha simulada');
-      return [{ result: func() }];
+      return [{ result: func(...args) }];
     } }
   };
+  let limite = 20, aguardando = 0;
+  const painel = { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 };
   const document = {
-    scrollingElement: { scrollHeight: 800 },
+    scrollingElement: { scrollHeight: 800, clientHeight: 800, scrollTop: 0 },
     querySelector() { return null; },
-    querySelectorAll() {
+    querySelectorAll(seletor) {
+      if (!seletor.startsWith('a[')) return modo === 'travada' ? [{ innerText: 'Seus grupos (78)' }] : [];
+      if (modo === 'lotes' || modo === 'travada') {
+        if (painel.scrollTop >= painel.scrollHeight - painel.clientHeight && !aguardando) aguardando = ciclos + 8;
+        if (modo === 'lotes' && aguardando && ciclos >= aguardando) {
+          limite = Math.min(limite + 20, 78);
+          painel.scrollHeight = limite * 100;
+          aguardando = 0;
+        }
+        const inicio = Math.floor(painel.scrollTop / 100);
+        return Array.from({ length: limite === 20 && !inicio ? 20 : Math.min(5, limite - inicio) }, (_, i) => ({
+          href: base + (inicio + i + 1) + '/', innerText: 'Grupo ' + (inicio + i + 1),
+          parentElement: painel, closest: () => null
+        }));
+      }
       if (modo === 'vazia' || ciclos < 3) return [];
       const links = ['feed/', 'joins/', '123/posts/2', 'ABC/?ref=test', 'abc/'];
       if (ciclos >= 6) links.push('123/');
@@ -43,20 +59,72 @@ async function simular(modo) {
     }
   };
   vm.runInNewContext(fonte('background.js'), {
-    URL, chrome, document, window: { scrollTo() { ciclos++; } },
+    URL, chrome, document, window: { scrollTo() {} },
+    getComputedStyle: () => ({ overflowY: 'auto' }),
     get location() { return new URL(url); },
-    setTimeout(fn, ms) { if (ms === 1000) queueMicrotask(fn); }, clearTimeout() {}
+    setTimeout(fn, ms) { if (ms <= 1000) { ciclos++; queueMicrotask(fn); } }, clearTimeout() {}
   });
   const resposta = await new Promise(resolve => receber({ acao: 'BUSCAR_GRUPOS' }, { tab: { windowId: 7 } }, resolve));
   assert.deepEqual(removidas, modo === 'ativa' ? [] : [42]);
   return resposta;
 }
 
+test('78 grupos em lotes lentos de 20, painel interno e cinco linhas após rolar', async () => {
+  const r = await simular('lotes');
+  assert.deepEqual(Array.from(r.grupos, g => g.url), Array.from({ length: 78 }, (_, i) => base + (i + 1) + '/'));
+});
+test('não aceita 20 quando a página informa 78 e a paginação trava', async () => {
+  const r = await simular('travada');
+  assert.equal(r.ok, false);
+  assert.match(r.motivo, /20 de 78/);
+});
+
 test('lista dinâmica com altura constante, duplicatas e rotas inválidas', async () => {
   const r = await simular();
   assert.deepEqual(Array.from(r.grupos, g => g.url), [base + 'abc/', base + '123/']);
 });
 test('preserva aba assumida pelo usuário', async () => assert.ok((await simular('ativa')).ok));
+test('histórico local preserva linhas, rascunho, fila e falhas de gravação sem enviar comandos', async () => {
+  const dados = { mensagem: 'Texto da fila' };
+  let aceitar = false, falhar = false, comandos = 0;
+  function abrir() {
+    const elementos = {};
+    const criar = () => ({ value: '', classList: { remove() {} },
+      append() {}, replaceChildren() {}, addEventListener(tipo, fn) { this[tipo] = fn; } });
+    const document = { createElement: criar, getElementById: id => elementos[id] ??= criar() };
+    const chrome = { tabs: { query: async () => [] }, runtime: { sendMessage() { comandos++; } },
+      storage: { onChanged: { addListener() {} }, local: {
+        get: (_, fn) => fn(dados), set: async d => {
+          if (falhar) throw Error('quota');
+          Object.assign(dados, d);
+        }
+      } } };
+    vm.runInNewContext(fonte('app.js'), { chrome, document, setInterval() {}, confirm: () => aceitar });
+    return elementos;
+  }
+  let e = abrir();
+  e.mensagem.value = '  ';
+  await e.btnSalvarTexto.click();
+  assert.equal(dados.historicoTextos, undefined);
+  const texto = '  Primeira linha\n\n<b>Segunda</b>  ';
+  e.mensagem.value = texto;
+  await e.btnSalvarTexto.click();
+  await e.btnSalvarTexto.click();
+  assert.equal(dados.historicoTextos.length, 1);
+  e = abrir();
+  assert.equal(e.previaTexto.textContent, texto);
+  e.mensagem.value = 'Rascunho';
+  falhar = true;
+  await e.btnSalvarTexto.click();
+  assert.equal(e.btnSalvarTexto.disabled, false);
+  e.btnUsarTexto.click();
+  assert.equal(e.mensagem.value, 'Rascunho');
+  aceitar = true;
+  e.btnUsarTexto.click();
+  assert.equal(e.mensagem.value, texto);
+  assert.equal(dados.mensagem, 'Texto da fila');
+  assert.equal(comandos, 0);
+});
 for (const modo of ['login', 'erro', 'vazia']) {
   test('encerra busca sem importar em caso de ' + modo, async () => {
     assert.equal((await simular(modo)).ok, false);

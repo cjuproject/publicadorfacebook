@@ -76,27 +76,44 @@ function esperarCarregamento(tabId, timeoutMs = 20000) {
 }
 
 // Executada no contexto isolado da aba temporária.
-function lerPaginaGrupos() {
+function lerPaginaGrupos(repetirFim) {
   if (location.origin !== 'https://www.facebook.com' || !/^\/groups\/joins\/?$/.test(location.pathname)
       || document.querySelector('input[type="password"]')) return null;
   const raiz = document.querySelector('main, [role="main"]') || document;
   const links = [];
+  const paineis = new Set([document.scrollingElement]);
+  const visitados = new Set();
   for (const a of raiz.querySelectorAll('a[href*="/groups/"]')) {
     if (a.closest('nav, [role="navigation"], [role="dialog"]')) continue;
     const nome = a.innerText?.trim().split('\n')[0] || a.getAttribute('aria-label')?.trim();
     if (nome) links.push({ nome, url: a.href });
-  }
-  let painel = raiz;
-  while (painel && painel !== document) {
-    if (painel.scrollHeight > painel.clientHeight && /auto|scroll/.test(getComputedStyle(painel).overflowY)) {
-      painel.scrollTop = painel.scrollHeight;
-      break;
+    // O painel rolável pode ser um descendente de main, envolvendo apenas a lista.
+    for (let p = a.parentElement; p && !visitados.has(p); p = p.parentElement) {
+      visitados.add(p);
+      if (p.clientHeight && p.scrollHeight > p.clientHeight &&
+          /auto|scroll|overlay/.test(getComputedStyle(p).overflowY)) paineis.add(p);
     }
-    painel = painel.parentElement;
   }
-  const altura = document.scrollingElement.scrollHeight;
-  window.scrollTo(0, altura);
-  return { links, altura: altura + (painel?.scrollHeight || 0),
+  let fim = true;
+  const alturas = [];
+  for (const p of paineis) {
+    const max = Math.max(0, p.scrollHeight - p.clientHeight);
+    alturas.push(max);
+    const passo = Math.max(1, Math.floor(p.clientHeight * 0.75));
+    if (p.scrollTop < max - 1) {
+      fim = false;
+      p.scrollTop = Math.min(max, p.scrollTop + passo);
+    } else if (repetirFim && max) {
+      // Recruza o ponto de paginação em duas leituras separadas.
+      p.scrollTop = Math.max(0, max - passo);
+    }
+  }
+  let total = 0;
+  for (const h of raiz.querySelectorAll('h1, h2, h3, [role="heading"]')) {
+    const m = h.innerText?.trim().match(/^(?:grupos dos quais voc[eê] participa|grupos que voc[eê] participa|seus grupos|groups you(?:'|’)ve joined|your groups)\s*\((\d+)\)$/i);
+    if (m) total = Number(m[1]);
+  }
+  return { links, altura: alturas.join(','), fim, total,
     carregando: Boolean(raiz.querySelector('[aria-busy="true"], [role="progressbar"]')) };
 }
 
@@ -107,20 +124,32 @@ async function buscarGrupos(windowId) {
     const grupos = new Map();
     let anterior = '';
     let estavel = 0;
-    for (let i = 0; i < 90; i++) {
-      const [res] = await chrome.scripting.executeScript({ target: { tabId: id }, func: lerPaginaGrupos });
+    let esperado = 0;
+    const prazo = Date.now() + 240000;
+    for (let i = 0; Date.now() < prazo; i++) {
+      const repetirFim = [6, 14, 24, 36].includes(estavel);
+      const [res] = await chrome.scripting.executeScript({
+        target: { tabId: id }, func: lerPaginaGrupos, args: [repetirFim]
+      });
       if (!res?.result) throw new Error('Verifique o login no Facebook e tente novamente.');
-      const { links, altura, carregando } = res.result;
+      const { links, altura, carregando, fim, total } = res.result;
+      esperado = Math.max(esperado, total);
       for (const link of links) {
         const url = normalizarUrlGrupo(link.url);
         if (url && !grupos.has(url)) grupos.set(url, { url, nome: link.nome });
       }
       const estado = altura + '/' + grupos.size;
-      estavel = !carregando && estado === anterior ? estavel + 1 : 0;
-      if (grupos.size && estavel >= 5) return { ok: true, grupos: [...grupos.values()] };
-      if (!grupos.size && i >= 19) throw new Error('Nenhum grupo identificado. Confira a sessão do Facebook.');
+      if (carregando || estado !== anterior) estavel = 0;
+      else if (fim) estavel++;
+      if (fim && grupos.size && estavel >= 22 && grupos.size >= esperado) {
+        return { ok: true, grupos: [...grupos.values()] };
+      }
+      if (estavel >= 48 && grupos.size < esperado) {
+        throw new Error(`Busca incompleta. Carregados ${grupos.size} de ${esperado} grupos.`);
+      }
+      if (!grupos.size && i >= 39) throw new Error('Nenhum grupo identificado. Confira a sessão do Facebook.');
       anterior = estado;
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      await new Promise(resolve => setTimeout(resolve, 500));
     }
     throw new Error('A lista não terminou de carregar. Tente novamente.');
   } finally {

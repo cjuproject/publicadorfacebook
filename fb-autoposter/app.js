@@ -3,6 +3,10 @@ let gruposCarregados = [];
 let buscando = false;
 let lendoImagem = false;
 let imagemSalva = null;
+let historico = [];
+let historicoPronto = false;
+let salvandoTexto = false;
+const seletorTexto = document.getElementById('historicoTextos');
 
 const logEl = document.getElementById('log');
 const listaEl = document.getElementById('listaGrupos');
@@ -42,6 +46,8 @@ function formatarTempo(seg) {
 }
 
 function atualizarPainelFila() {
+  document.getElementById('btnSalvarTexto').disabled = !historicoPronto || salvandoTexto;
+  document.getElementById('btnUsarTexto').disabled = !historico.length || estadoFilaLocal.filaAtiva || salvandoTexto;
   for (const id of ['btnIniciar','imagemInput','btnRemoverImg','btnPuxarGrupos','mensagem','delayMin','delayMax']) {
     document.getElementById(id).disabled = estadoFilaLocal.filaAtiva || buscando || lendoImagem;
   }
@@ -146,10 +152,57 @@ async function verificarAbaFacebook() {
   }
 }
 
+function mostrarTexto() {
+  document.getElementById('previaTexto').textContent =
+    historico[seletorTexto.value]?.texto ?? 'Nenhum texto salvo.';
+}
+
+function listarTextos(itens) {
+  historico = Array.isArray(itens) ? itens : [];
+  seletorTexto.replaceChildren();
+  historico.forEach(({ texto, data }, i) => {
+    const opcao = document.createElement('option');
+    opcao.value = String(i);
+    opcao.textContent = new Date(data).toLocaleString('pt-BR') + ' — ' + texto.trim().slice(0, 70);
+    seletorTexto.append(opcao);
+  });
+  seletorTexto.value = '0';
+  mostrarTexto();
+}
+
+seletorTexto.addEventListener('change', mostrarTexto);
+document.getElementById('btnSalvarTexto').addEventListener('click', async () => {
+  const texto = mensagemEl.value;
+  if (!texto.trim()) return addLog('Digite um texto antes de salvar.');
+  if (!historicoPronto || salvandoTexto) return;
+  salvandoTexto = true;
+  atualizarPainelFila();
+  try {
+    const historicoTextos = [{ texto, data: Date.now() }, ...historico.filter(h => h.texto !== texto)];
+    await chrome.storage.local.set({ historicoTextos });
+    listarTextos(historicoTextos);
+    addLog('Texto salvo no histórico local.');
+  } catch (erro) {
+    addLog('Não foi possível salvar o texto. ' + erro.message);
+  } finally {
+    salvandoTexto = false;
+    atualizarPainelFila();
+  }
+});
+
+document.getElementById('btnUsarTexto').addEventListener('click', () => {
+  const item = historico[seletorTexto.value];
+  if (!item || estadoFilaLocal.filaAtiva || item.texto === mensagemEl.value) return;
+  if (mensagemEl.value && !confirm('Substituir o texto atual? Cancele para salvar o rascunho primeiro.')) return;
+  mensagemEl.value = item.texto;
+  atualizarContadorCaracteres();
+});
+
 setInterval(atualizarPainelFila, 1000);
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
+  if (changes.historicoTextos) listarTextos(changes.historicoTextos.newValue);
   for (const k of ['filaAtiva', 'proximoPostEm', 'indiceAtual', 'filaGrupos', 'statusFila']) {
     if (changes[k]) estadoFilaLocal[k] = changes[k].newValue;
   }
@@ -158,10 +211,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 chrome.storage.local.get([
-  'gruposSalvos', 'mensagem', 'delayMin', 'delayMax', 'imagemSalva',
+  'historicoTextos', 'gruposSalvos', 'mensagem', 'delayMin', 'delayMax', 'imagemSalva',
   'filaAtiva', 'proximoPostEm', 'indiceAtual', 'filaGrupos', 'statusFila', 'logsFila'
 ], (data) => {
-  if (data.mensagem) mensagemEl.value = data.mensagem;
+  if (chrome.runtime.lastError) return addLog(chrome.runtime.lastError.message);
+  listarTextos(data.historicoTextos);
+  historicoPronto = true;
+  if (data.mensagem && !mensagemEl.value) mensagemEl.value = data.mensagem;
   if (data.delayMin) document.getElementById('delayMin').value = data.delayMin;
   if (data.delayMax) document.getElementById('delayMax').value = data.delayMax;
   if (data.imagemSalva) {

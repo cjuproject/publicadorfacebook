@@ -2,7 +2,7 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão experimental 2.4.4. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
+> **Status:** versão experimental 2.4.5. A integração com o Facebook ainda precisa de validação em grupos de teste autorizados.
 
 ## Funcionalidades presentes nesta versão
 
@@ -60,6 +60,12 @@ Cada tentativa faz no máximo um clique de publicação. A detecção depende de
 
 Parar cancela os próximos envios e não desfaz um clique já realizado. Ao reiniciar o serviço, uma espera agendada é restaurada. Uma tentativa interrompida exige conferência manual. Iniciar outra fila substitui os resultados e registros anteriores. Mensagem, imagem e grupos ficam no armazenamento local do navegador.
 
+### Histórico de textos
+
+Clique em **Salvar texto no histórico** para guardar o conteúdo exato do campo, incluindo espaços e quebras de linha. O botão não guarda imagens, não inicia a fila e não envia nada ao Facebook. Textos idênticos voltam ao topo sem duplicação. O histórico fica no armazenamento local da extensão, compartilhado pelas contas do mesmo perfil de navegador. Se faltar espaço, a gravação falha e o texto continua no campo.
+
+Abra **Histórico de textos neste navegador**, escolha uma entrada e confira a prévia. **Usar texto** pede confirmação antes de substituir um conteúdo diferente. Cancele para salvar o rascunho primeiro. Salve antes de fechar o painel, pois não há salvamento automático do rascunho. A reutilização fica desativada durante a fila.
+
 ## Compatibilidade
 
 O projeto usa APIs de extensão do Chromium e Manifest V3. A compatibilidade com Chrome, Edge e Brave deverá ser validada por testes em cada navegador. Outros navegadores podem exigir ajustes.
@@ -86,6 +92,12 @@ Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions
 - Permitir consulta e limpeza do histórico local.
 
 ## Histórico de versões
+
+### 2.4.5 — Paginação e histórico local
+
+A busca percorre os painéis que contêm os links em passos sobrepostos e acumula grupos mesmo quando linhas anteriores saem da tela. Ao chegar ao fim, volta um passo e avança novamente para disparar a paginação. Aguarda 22 leituras estáveis no fim, com prazo de quatro minutos para a coleta. Se reconhecer um total no título e a lista travar abaixo dele, informa a diferença e mantém a lista salva. Sem total reconhecido, a estabilidade é uma estimativa e pode haver resultados parciais.
+
+O teste de regressão simula 78 grupos em lotes de até 20, linhas recicladas e uma paginação travada. O teste do histórico verifica persistência, confirmação de substituição, falha de gravação e ausência de comandos de envio. Para repetir no navegador, recarregue a extensão e reabra o painel, deixe o feed aberto, clique em **Puxar meus grupos** e compare o contador sem filtro com a lista da conta. Salve um texto com várias linhas, reabra o painel e confira a prévia. Não é necessário iniciar a fila.
 
 ### 2.4.4 — Busca automática de grupos
 
