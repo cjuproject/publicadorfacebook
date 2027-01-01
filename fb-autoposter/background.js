@@ -201,6 +201,7 @@ async function publicar(idTurno, destino) {
   };
 
   const cfg = await chrome.storage.local.get(['mensagem','imagemSalva','filaAtiva','execucao']);
+  const fotos = cfg.imagemSalva ? [cfg.imagemSalva].flat() : [];
   const destinoCorreto = () => location.origin === 'https://www.facebook.com' &&
     location.pathname.toLowerCase().replace(/\/?$/, '/') === new URL(destino).pathname;
   if (!destinoCorreto() || !cfg.filaAtiva || cfg.execucao !== idTurno) {
@@ -242,16 +243,30 @@ async function publicar(idTurno, destino) {
     const editar = dialog.querySelector('[aria-label^="Editar foto" i], [aria-label^="Edit photo" i]');
     return Boolean(remover && editar && visivel(remover) && visivel(editar));
   };
-  if (previa()) return { motivo: 'Imagem preexistente' };
-  if (cfg.imagemSalva?.dataUrl) {
-    const input = await esperar(() => dialog.querySelector('input[type="file"]'), 6000);
+  const contarFotos = () => {
+    const contar = seletor => Array.from(dialog.querySelectorAll(seletor)).filter(visivel).length;
+    const remover = contar('[aria-label^="Remover foto" i], [aria-label^="Remove photo" i], [aria-label^="Remover imagem" i], [aria-label^="Remove image" i]');
+    const editar = contar('[aria-label^="Editar foto" i], [aria-label^="Edit photo" i]');
+    const anexos = contar('[aria-label="Remover anexo" i], [aria-label="Remove attachment" i]');
+    const blobs = contar('img[src^="blob:"]');
+    return Math.max(remover, blobs, anexos && editar ? Math.max(anexos, editar) : 0);
+  };
+  const conferirFotos = () => fotos.length > 1
+    ? contarFotos() === fotos.length && !dialog.querySelector('[aria-busy="true"], [role="progressbar"]')
+    : Boolean(fotos.length) === previa();
+  if (previa() || (fotos.length > 1 && contarFotos())) return { motivo: 'Imagem preexistente' };
+  if (fotos.length) {
+    const input = await esperar(() => dialog.querySelector(fotos.length > 1 ? 'input[type="file"][multiple]' : 'input[type="file"]'), 6000);
+    if (!input && fotos.length > 1) return { motivo: 'Editor sem suporte a várias fotos. Nenhum clique.' };
     if (!input || input.files.length) return { motivo: 'Anexo indisponível' };
-    const {dataUrl, name, type} = cfg.imagemSalva;
     const dt = new DataTransfer();
-    dt.items.add(dataURLtoFile(dataUrl, name, type));
+    for (const {dataUrl, name, type} of fotos) dt.items.add(dataURLtoFile(dataUrl, name, type));
     input.files = dt.files;
+    if (input.files.length !== fotos.length) return { motivo: 'Seleção de fotos incompleta' };
     input.dispatchEvent(new Event('change', { bubbles: true }));
-    if (!await esperar(previa, 12000)) return { motivo: 'Sem prévia da imagem' };
+    if (!await esperar(conferirFotos, fotos.length > 1 ? 45000 : 12000)) {
+      return { motivo: fotos.length > 1 ? `Fotos não confirmadas (${contarFotos()} de ${fotos.length}). Nenhum clique.` : 'Sem prévia da imagem' };
+    }
   }
 
   const editorAtual = () => dialog.querySelector('[contenteditable="true"][data-lexical-editor="true"], [contenteditable="true"][role="textbox"]')
@@ -310,7 +325,7 @@ async function publicar(idTurno, destino) {
     if (!campo || !campo.isConnected) return 'Editor indisponível após preencher';
     const erroTexto = conferirTexto(campo);
     if (erroTexto) return erroTexto;
-    if (Boolean(cfg.imagemSalva) !== Boolean(previa())) return 'Anexo divergente após processamento';
+    if (!conferirFotos()) return 'Anexo divergente após processamento';
     if (!acharBotaoPostar()) return 'Botão Postar ausente, ambíguo ou desativado';
     return '';
   };
@@ -386,7 +401,9 @@ async function iniciar(msg) {
     return { ok: false, motivo: 'Selecione ao menos dois grupos válidos, sem duplicatas.' };
   }
   const mensagem = msg.mensagem?.trim() || '';
-  if (!mensagem && !msg.imagemSalva?.dataUrl) return { ok: false, motivo: 'Conteúdo vazio.' };
+  const fotos = msg.imagemSalva ? [msg.imagemSalva].flat() : [];
+  if (fotos.some(f => !f?.dataUrl)) return { ok: false, motivo: 'Seleção de fotos inválida.' };
+  if (!mensagem && !fotos.length) return { ok: false, motivo: 'Conteúdo vazio.' };
   const delayMin = Math.max(30, parseInt(msg.delayMin, 10) || 60);
   const delayMax = Math.max(delayMin, parseInt(msg.delayMax, 10) || 120);
   await chrome.alarms.clear(ALARME_FILA);

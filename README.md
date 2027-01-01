@@ -2,14 +2,14 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão experimental 2.4.9. O fechamento automático ainda precisa de validação em grupos de teste autorizados.
+> **Status:** versão experimental 2.5.0. A publicação com várias fotos e o fechamento automático ainda precisam de validação em grupos de teste autorizados.
 
 ## Funcionalidades presentes nesta versão
 
 - Painel da extensão para preparar publicações.
 - Leitura de grupos a partir de uma sessão do Facebook aberta no navegador.
 - Seleção e filtragem de grupos.
-- Publicação de texto e imagem.
+- Publicação de texto e várias fotos juntas.
 - Fila de publicações com intervalo configurável.
 - Registro de atividades e estado da fila.
 - Armazenamento local das configurações com `chrome.storage`.
@@ -57,7 +57,9 @@ Use apenas contas e grupos em que tenha autorização. Prefira perfis de navegad
 
 A busca preserva as seleções dos endereços reencontrados. Uma busca bem-sucedida substitui a lista salva. Erros e resultados vazios mantêm a lista anterior. Confira os grupos antes de iniciar a fila, especialmente ao trocar de conta. O contador inclui seleções ocultas pelo filtro.
 
-Selecione pelo menos dois grupos diferentes, confira o texto e a imagem opcional (até 4 MB) e inicie a fila. O intervalo mínimo aceito é de 30 segundos. A extensão usa a sessão do Facebook aberta no navegador. A opção Google foi retirada porque não havia um cliente OAuth configurado.
+Selecione pelo menos dois grupos diferentes. Em **Fotos da mesma publicação**, escolha as fotos juntas usando Ctrl ou Shift. Confira as miniaturas e a quantidade antes de iniciar a fila. Cada grupo recebe uma única publicação com todas as imagens selecionadas e o texto opcional. Cada nova seleção substitui a anterior. Use **Remover todas** para publicar só texto. O intervalo mínimo é de 30 segundos.
+
+Use PNG, JPEG ou WebP de até 4 MB por foto. A permissão `unlimitedStorage` amplia o espaço local para armazenar várias fotos. Ainda existem limites de memória, tamanho de mensagem do navegador e restrições do Facebook. Se a gravação falhar, a seleção anterior permanece. Confira a prévia antes de iniciar.
 
 O painel mostra o resultado de cada tentativa e um resumo ao final.
 
@@ -106,6 +108,10 @@ Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions
 - Permitir consulta e limpeza do histórico local.
 
 ## Histórico de versões
+
+### 2.5.0 — Várias fotos na mesma publicação
+
+Uma única seleção de arquivos é entregue ao editor por grupo. A extensão aguarda até 45 segundos pelas prévias de várias fotos e confere novamente a quantidade antes do clique. Se o editor não aceitar várias fotos ou a contagem não corresponder, a tentativa falha sem clique. A verificação depende dos controles visíveis do Facebook e não comprova o recebimento dos arquivos pelo servidor. Uma foto salva na versão anterior continua disponível.
 
 ### 2.4.9 — Fechamento após confirmação
 

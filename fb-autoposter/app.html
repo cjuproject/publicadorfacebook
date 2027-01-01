@@ -227,13 +227,13 @@
           <button type="button" id="btnUsarTexto" disabled>Usar texto</button>
         </details>
 
-        <label for="imagemInput">Imagem (opcional)</label>
+        <label for="imagemInput">Fotos da mesma publicação (até 4 MB por foto)</label>
         <div class="img-box">
-          <input type="file" id="imagemInput" accept="image/png, image/jpeg, image/webp">
+          <input type="file" id="imagemInput" multiple accept="image/png, image/jpeg, image/webp">
           <div class="img-preview" id="imgPreview">
-            <img id="imgThumb" src="" alt="Preview">
+            <div id="imgThumb" style="display:flex;flex-wrap:wrap;gap:4px;max-width:55%;max-height:180px;overflow:auto"></div>
             <div class="img-preview-info" id="imgName"></div>
-            <button type="button" id="btnRemoverImg">Remover</button>
+            <button type="button" id="btnRemoverImg">Remover todas</button>
           </div>
         </div>
 

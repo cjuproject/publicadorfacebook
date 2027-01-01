@@ -83,9 +83,16 @@ function atualizarContadorGrupos() {
 
 function atualizarPreviewImagem() {
   const preview = document.getElementById('imgPreview');
-  if (imagemSalva && imagemSalva.dataUrl) {
-    document.getElementById('imgThumb').src = imagemSalva.dataUrl;
-    document.getElementById('imgName').textContent = imagemSalva.name;
+  const galeria = document.getElementById('imgThumb');
+  galeria.replaceChildren();
+  if (imagemSalva?.length) {
+    for (const foto of imagemSalva) {
+      const miniatura = document.createElement('img');
+      miniatura.src = foto.dataUrl;
+      miniatura.alt = miniatura.title = foto.name;
+      galeria.append(miniatura);
+    }
+    document.getElementById('imgName').textContent = imagemSalva.length === 1 ? imagemSalva[0].name : imagemSalva.length + ' fotos';
     preview.style.display = 'flex';
   } else {
     preview.style.display = 'none';
@@ -221,7 +228,7 @@ chrome.storage.local.get([
   if (data.delayMin) document.getElementById('delayMin').value = data.delayMin;
   if (data.delayMax) document.getElementById('delayMax').value = data.delayMax;
   if (data.imagemSalva) {
-    imagemSalva = data.imagemSalva;
+    imagemSalva = [data.imagemSalva].flat();
     atualizarPreviewImagem();
   }
   atualizarContadorCaracteres();
@@ -251,46 +258,45 @@ chrome.storage.local.get([
 
 mensagemEl.addEventListener('input', atualizarContadorCaracteres);
 
-document.getElementById('imagemInput').addEventListener('change', (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
+function lerFoto(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, type: file.type, dataUrl: reader.result });
+    reader.onerror = reader.onabort = () => reject(new Error('Falha ao ler uma das fotos.'));
+    reader.readAsDataURL(file);
+  });
+}
 
-  if (file.size > 4 * 1024 * 1024) {
-    addLog('Imagem muito grande. Use uma imagem de até 4 MB.');
-    e.target.value = '';
-    return;
-  }
-
+document.getElementById('imagemInput').addEventListener('change', async (e) => {
+  const arquivos = Array.from(e.target.files);
+  if (!arquivos.length) return;
+  e.target.value = '';
   lendoImagem = true;
   atualizarPainelFila();
-  const reader = new FileReader();
-  reader.onload = async () => {
-    const novaImagem = {
-      name: file.name,
-      type: file.type,
-      dataUrl: reader.result
-    };
-    const salva = await enviarComando({ acao: 'ALTERAR_IMAGEM', imagemSalva: novaImagem });
-    lendoImagem = false;
-    atualizarPainelFila();
-    if (!salva) return;
-    imagemSalva = novaImagem;
+  try {
+    if (arquivos.some(f => !f.size || f.size > 4 * 1024 * 1024 || !/^image\/(png|jpeg|webp)$/.test(f.type))) {
+      throw new Error('Selecione apenas PNG, JPEG ou WebP de até 4 MB cada.');
+    }
+    const fotos = await Promise.all(arquivos.map(lerFoto));
+    if (!await enviarComando({ acao: 'ALTERAR_IMAGEM', imagemSalva: fotos })) {
+      throw new Error('Não foi possível salvar todas as fotos.');
+    }
+    imagemSalva = fotos;
     atualizarPreviewImagem();
-    addLog(`Imagem anexada: ${file.name}`);
-  };
-  reader.onerror = () => {
+    addLog(fotos.length + ' foto(s) na mesma publicação por grupo.');
+  } catch (erro) {
+    addLog(erro.message + ' Seleção anterior mantida.');
+  } finally {
     lendoImagem = false;
     atualizarPainelFila();
-    addLog('Falha ao ler a imagem.');
-  };
-  reader.readAsDataURL(file);
+  }
 });
 
 document.getElementById('btnRemoverImg').addEventListener('click', async () => {
   if (!await enviarComando({ acao: 'ALTERAR_IMAGEM', imagemSalva: null })) return;
   imagemSalva = null;
   atualizarPreviewImagem();
-  addLog('Imagem removida.');
+  addLog('Fotos removidas.');
 });
 
 document.getElementById('btnConectarFB').addEventListener('click', async () => {
