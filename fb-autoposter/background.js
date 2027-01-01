@@ -249,7 +249,37 @@ async function publicar(idTurno, destino) {
     const editar = contar('[aria-label^="Editar foto" i], [aria-label^="Edit photo" i]');
     const anexos = contar('[aria-label="Remover anexo" i], [aria-label="Remove attachment" i]');
     const blobs = contar('img[src^="blob:"]');
-    return Math.max(remover, blobs, anexos && editar ? Math.max(anexos, editar) : 0);
+    const visiveis = Math.max(remover, blobs, anexos && editar ? Math.max(anexos, editar) : 0);
+    if (visiveis < 2 || fotos.length <= 1) return visiveis;
+    // A última miniatura representa o conjunto inteiro indicado por +N, inclusive ela.
+    // Só aceite o contador sobre a foto, nunca números no texto ou na barra de ações.
+    const marcadores = Array.from(dialog.querySelectorAll('span, div, b, strong')).filter(el =>
+      !el.childElementCount && !el.closest('[contenteditable]') &&
+      /^\+\s*[1-9]\d*$/.test(el.textContent.trim()) && visivel(el));
+    if (!marcadores.length) return visiveis;
+    const imagens = Array.from(dialog.querySelectorAll('img, [role="img"]')).filter(el =>
+      !el.closest('[contenteditable]') && visivel(el) && el.getBoundingClientRect().width >= 40);
+    const totais = new Set();
+    for (const marcador of marcadores) {
+      const r = marcador.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const foto = imagens.find(el => {
+        const box = el.getBoundingClientRect();
+        return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+      });
+      if (!foto) continue;
+      for (let bloco = foto.parentElement; bloco && bloco !== dialog; bloco = bloco.parentElement) {
+        if (!bloco.contains(marcador)) continue;
+        const grade = imagens.filter(im => bloco.contains(im));
+        if (grade.length < 2) continue;
+        if (grade.length === visiveis && grade.at(-1) === foto) {
+          totais.add(grade.length - 1 + Number(marcador.textContent.replace(/\s/g, '')));
+        }
+        break;
+      }
+    }
+    if (totais.size > 1) return 0;
+    return totais.size ? [...totais][0] : visiveis;
   };
   const conferirFotos = () => fotos.length > 1
     ? contarFotos() === fotos.length && !dialog.querySelector('[aria-busy="true"], [role="progressbar"]')

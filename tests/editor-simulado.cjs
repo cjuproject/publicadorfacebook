@@ -18,7 +18,8 @@ async function testar() {
       'destino', 'desabilitado', 'ambiguo', 'semConfirmacao', 'cartao', 'cancelarNoPressionar',
       'trocarNoPressionar', 'anexoIngles', 'multilinha', 'blocos', 'linkAlterado',
       'palavrasUnidas', 'auxiliar', 'colagemParcial', 'textoExtra', 'linhaPerdida',
-      'album', 'albumSemTexto', 'albumParcial', 'albumPerdeFoto', 'albumSemSuporte']) {
+      'album', 'albumSemTexto', 'albumParcial', 'albumPerdeFoto', 'albumSemSuporte',
+      'grade', 'gradeIncompleta', 'gradeOutra', 'gradeTexto', 'gradeSemContador', 'gradeAlterada']) {
       await page.setContent(`<button id="abrir">Escreva algo...</button>
         <main hidden><div role="dialog"><h2>Criar post</h2></div>
         <button aria-label="Postar anonimamente">Postar</button>
@@ -53,16 +54,28 @@ async function testar() {
           $('main').setAttribute('role', 'dialog');
         };
         $('main button').onclick = () => incorretos++;
-        const album = modo.startsWith('album');
+        const grade = modo.startsWith('grade');
+        const album = modo.startsWith('album') || grade;
         let arquivos = [], alteracoes = 0;
         if (album) {
-          cfg.imagemSalva = ['a','b','c'].map(name => ({ ...cfg.imagemSalva, name }));
+          cfg.imagemSalva = [...(grade ? 'abcdef' : 'abc')].map(name => ({ ...cfg.imagemSalva, name }));
           if (modo === 'albumSemTexto') cfg.mensagem = '';
           $('input').multiple = modo !== 'albumSemSuporte';
         }
         $('input').onchange = e => {
           alteracoes++;
           arquivos = Array.from(e.target.files, f => f.name);
+          if (grade) {
+            $('section').innerHTML = '<div style="display:flex">' +
+              '<div style="position:relative"><img width="80" height="80"><button aria-label="Remover foto">x</button></div>'.repeat(5) + '</div>';
+            const alvo = modo === 'gradeOutra' ? $('section div div') : $('section div div:last-child');
+            if (modo !== 'gradeSemContador' && modo !== 'gradeTexto') {
+              alvo.insertAdjacentHTML('beforeend', '<span style="position:absolute;left:20px;top:20px">+ ' +
+                (modo === 'gradeIncompleta' ? '1' : '2') + '</span>');
+            }
+            if (modo === 'gradeTexto') $('main').insertAdjacentHTML('beforeend','<span>+2</span>');
+            return;
+          }
           if (album) {
             $('section').innerHTML = '<button aria-label="Remover foto">x</button>'.repeat(modo === 'albumParcial' ? 2 : 3);
             return;
@@ -73,6 +86,7 @@ async function testar() {
           tempo += ms;
           if (tempo === 1500) {
             if (modo === 'albumPerdeFoto') $('section button').remove();
+            if (modo === 'gradeAlterada') $('section span').remove();
             if (cfg.imagemSalva && !album) $('section').innerHTML = modo === 'semFoto' ? '' :
               '<img alt="prévia"><button aria-label="Editar foto/vídeo"></button><button aria-label="Remover anexo"></button>';
             if (modo === 'cancelada') cfg.filaAtiva = false;
@@ -104,10 +118,15 @@ async function testar() {
         const executar = new Function('chrome', 'location', 'Date', 'setTimeout',
           publicar + ';return publicar("x",location.href)');
         const resultado = await executar(chrome, destino, data, passo);
-        return { resultado, cliques, incorretos, pressionado, arquivos, alteracoes };
+        return { resultado, cliques, incorretos, pressionado, arquivos, alteracoes, textoOk: campo.innerText.trim().replace(/\s+/g,' ') === cfg.mensagem.replace(/\s+/g,' ') };
       }, { modo, publicar });
       console.log(modo, obtido);
-      const clicar = ['anexo','texto','imagem','semConfirmacao','anexoIngles','multilinha','blocos','auxiliar','album','albumSemTexto'].includes(modo);
+      const clicar = ['anexo','texto','imagem','semConfirmacao','anexoIngles','multilinha','blocos','auxiliar','album','albumSemTexto','grade'].includes(modo);
+      if (modo === 'grade') {
+        assert.equal(obtido.textoOk,true);
+        assert.deepEqual(obtido.arquivos,[...'abcdef']);
+        assert.equal(obtido.alteracoes,1);
+      }
       if (modo.startsWith('album') && modo !== 'albumSemSuporte') {
         assert.deepEqual(obtido.arquivos, ['a','b','c']);
         assert.equal(obtido.alteracoes, 1);

@@ -2,7 +2,7 @@
 
 Extensão para navegadores baseados em Chromium, desenvolvida com Manifest V3, para organizar uma fila de publicações em grupos do Facebook.
 
-> **Status:** versão experimental 2.5.0. A publicação com várias fotos e o fechamento automático ainda precisam de validação em grupos de teste autorizados.
+> **Status:** versão experimental 2.5.1. A publicação com seis fotos agrupadas foi confirmada em um teste real. O fechamento automático ainda precisa de validação em grupos de teste autorizados.
 
 ## Funcionalidades presentes nesta versão
 
@@ -108,6 +108,10 @@ Para validar a extensão manualmente, recarregue a pasta em `chrome://extensions
 - Permitir consulta e limpeza do histórico local.
 
 ## Histórico de versões
+
+### 2.5.1 — Fotos agrupadas na prévia
+
+Quando a última miniatura exibe um contador como **+2**, ela representa duas fotos. Assim, quatro fotos seguidas dessa miniatura representam seis. A extensão confere a posição do contador na grade e a quantidade antes de preencher o texto e antes do clique. Se a interface não permitir validar a contagem, a tentativa termina sem clique.
 
 ### 2.5.0 — Várias fotos na mesma publicação
 
